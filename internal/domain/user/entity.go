@@ -23,6 +23,7 @@ type User struct {
 }
 
 // NewUser - создание нового пользователя (конструктор)
+// NewUser - создание нового пользователя
 func NewUser(email string, plainPassword string, name string, passwordHasher PasswordHasher) (*User, error) {
 	// Валидация email
 	emailVO, err := NewEmail(email)
@@ -30,7 +31,12 @@ func NewUser(email string, plainPassword string, name string, passwordHasher Pas
 		return nil, err
 	}
 
-	// Проверка пароля (бизнес-правило)
+	// Валидация имени
+	if name == "" {
+		return nil, errors.New("name cannot be empty")
+	}
+
+	// Проверка пароля
 	if err := ValidatePassword(plainPassword); err != nil {
 		return nil, err
 	}
@@ -53,8 +59,8 @@ func NewUser(email string, plainPassword string, name string, passwordHasher Pas
 		email:        emailVO,
 		name:         name,
 		passwordHash: passwordHashVO,
-		status:       UserStatusPending(), // Новый пользователь требует подтверждения
-		role:         UserRoleUser(),      // По умолчанию обычный пользователь
+		status:       UserStatusPending(),
+		role:         UserRoleUser(),
 		lastLoginAt:  nil,
 		createdAt:    now,
 		updatedAt:    now,
