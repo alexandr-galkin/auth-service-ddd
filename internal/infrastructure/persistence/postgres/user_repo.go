@@ -158,8 +158,6 @@ func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*user.U
 	var lastLoginAt sql.NullTime
 	var deletedAt sql.NullTime
 
-	fmt.Printf("Finding user by email: %s\n", email) // временное логирование
-
 	err := r.db.QueryRow(ctx, query, email).Scan(
 		&model.ID,
 		&model.Email,
@@ -181,9 +179,6 @@ func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*user.U
 		fmt.Printf("Error finding user: %v\n", err)
 		return nil, fmt.Errorf("finding user by email: %w", err)
 	}
-
-	fmt.Printf("User found: ID=%d, Email=%s, Status=%s, Role=%s\n",
-		model.ID, model.Email, model.Status, model.Role)
 
 	return r.modelToDomain(model, lastLoginAt, deletedAt)
 }
@@ -496,11 +491,6 @@ func (r *UserRepository) modelToDomain(model UserModel, lastLoginAt, deletedAt s
 		deleted = &deletedAt.Time
 	}
 
-	fmt.Printf("Reconstructing user: ID=%d, Email=%s, Role=%s, Status=%s\n",
-		model.ID, model.Email, model.Role, model.Status)
-
-	// Правильный порядок аргументов:
-	// ReconstructUser(id, email, name, passwordHash, role, status, lastLoginAt, createdAt, updatedAt, deletedAt)
 	return user.ReconstructUser(
 		model.ID,        // id
 		model.Email,     // email

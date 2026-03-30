@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"auth-service/internal/infrastructure/persistence/redis"
 	"context"
 	"net/http"
 	"strings"
@@ -14,28 +15,26 @@ import (
 type ContextKey string
 
 const (
-	// UserIDKey - ключ для user_id в контексте
-	UserIDKey ContextKey = "user_id"
-	// UserRoleKey - ключ для user_role в контексте
-	UserRoleKey ContextKey = "user_role"
-	// UserNameKey - ключ для user_name в контексте
-	UserNameKey ContextKey = "user_name"
-	// SessionIDKey - ключ для session_id в контексте
+	UserIDKey    ContextKey = "user_id"
+	UserRoleKey  ContextKey = "user_role"
+	UserNameKey  ContextKey = "user_name"
 	SessionIDKey ContextKey = "session_id"
-	// TokenKey - ключ для токена в контексте
-	TokenKey ContextKey = "token"
+	TokenKey     ContextKey = "token"
+	TokenIDKey   ContextKey = "token_id"
 )
-
-// AuthMiddleware - middleware для аутентификации
-type AuthMiddleware struct {
-	tokenParser *jwt.TokenParser
-	skipPaths   map[string]bool
-}
 
 // AuthMiddlewareConfig - конфигурация middleware
 type AuthMiddlewareConfig struct {
-	TokenParser *jwt.TokenParser
-	SkipPaths   []string // пути, которые не требуют аутентификации
+	TokenParser    *jwt.TokenParser
+	TokenBlacklist *redis.TokenBlacklist
+	SkipPaths      []string
+}
+
+// AuthMiddleware - middleware для аутентификации
+type AuthMiddleware struct {
+	tokenParser    *jwt.TokenParser
+	tokenBlacklist *redis.TokenBlacklist
+	skipPaths      map[string]bool
 }
 
 // NewAuthMiddleware - создает новый middleware аутентификации
@@ -46,8 +45,9 @@ func NewAuthMiddleware(config AuthMiddlewareConfig) *AuthMiddleware {
 	}
 
 	return &AuthMiddleware{
-		tokenParser: config.TokenParser,
-		skipPaths:   skipPaths,
+		tokenParser:    config.TokenParser,
+		tokenBlacklist: config.TokenBlacklist,
+		skipPaths:      skipPaths,
 	}
 }
 
@@ -60,12 +60,10 @@ func (m *AuthMiddleware) Authenticate() gin.HandlerFunc {
 			return
 		}
 
-		// Извлекаем токен из заголовка Authorization
+		// Извлекаем токен
 		tokenString := extractToken(c)
 		if tokenString == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"error": "missing authentication token",
-			})
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing authentication token"})
 			c.Abort()
 			return
 		}
@@ -73,18 +71,24 @@ func (m *AuthMiddleware) Authenticate() gin.HandlerFunc {
 		// Парсим и валидируем токен
 		claims, tokenType, err := m.tokenParser.ValidateToken(tokenString)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"error": "invalid or expired token",
-			})
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 			c.Abort()
 			return
 		}
 
-		// Проверяем, что это access token (refresh token не подходит для API)
+		// Проверяем, не в blacklist ли токен
+		if m.tokenBlacklist != nil && claims.ID != "" {
+			isBlacklisted, err := m.tokenBlacklist.IsTokenBlacklisted(c.Request.Context(), claims.ID)
+			if err == nil && isBlacklisted {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "token has been revoked"})
+				c.Abort()
+				return
+			}
+		}
+
+		// Проверяем, что это access token
 		if tokenType != "access" {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"error": "access token required",
-			})
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "access token required"})
 			c.Abort()
 			return
 		}
@@ -96,9 +100,9 @@ func (m *AuthMiddleware) Authenticate() gin.HandlerFunc {
 		ctx = context.WithValue(ctx, UserNameKey, claims.UserName)
 		ctx = context.WithValue(ctx, SessionIDKey, claims.SessionID)
 		ctx = context.WithValue(ctx, TokenKey, tokenString)
+		ctx = context.WithValue(ctx, TokenIDKey, claims.ID)
 
 		c.Request = c.Request.WithContext(ctx)
-
 		c.Next()
 	}
 }
@@ -269,4 +273,10 @@ func GetUserNameFromContext(ctx context.Context) (string, bool) {
 func GetSessionIDFromContext(ctx context.Context) (uint64, bool) {
 	sessionID, ok := ctx.Value(SessionIDKey).(uint64)
 	return sessionID, ok
+}
+
+// GetTokenIDFromContext - получает token_id из контекста
+func GetTokenIDFromContext(ctx context.Context) (string, bool) {
+	tokenID, ok := ctx.Value(TokenIDKey).(string)
+	return tokenID, ok
 }

@@ -18,7 +18,7 @@ import (
 	"auth-service/internal/infrastructure/auth/middleware"
 	"auth-service/internal/infrastructure/auth/password"
 	"auth-service/internal/infrastructure/persistence/postgres"
-	_ "auth-service/internal/infrastructure/persistence/redis"
+	rd "auth-service/internal/infrastructure/persistence/redis"
 	"auth-service/internal/shared"
 )
 
@@ -171,6 +171,13 @@ func main() {
 	// ===========================================
 	sessionConfig := &SessionConfigImpl{}
 
+	tokenBlacklist, err := rd.NewTokenBlacklist(rd.TokenBlacklistConfig{
+		RedisAddr: "localhost:6379",
+	})
+	if err != nil {
+		logger.Fatal("failed to create token blacklist", zap.Error(err))
+	}
+
 	// ===========================================
 	// 9. Инициализация Use Cases (User)
 	// ===========================================
@@ -183,7 +190,7 @@ func main() {
 	resetPasswordUC := app.NewResetPasswordUseCase(userRepo, mockTokenRepo, passwordHasher, eventBus)
 	forgotPasswordUC := app.NewRequestPasswordResetUseCase(userRepo, mockTokenRepo, eventBus)
 	verifyEmailUC := app.NewVerifyEmailUseCase(userRepo, eventBus)
-	logoutUC := app.NewLogoutUseCase(sessionRepo, eventBus, logger)
+	logoutUC := app.NewLogoutUseCase(sessionRepo, tokenBlacklist, eventBus, logger)
 	getUserUC := app.NewGetUserUseCase(userRepo)
 	updateUserUC := app.NewUpdateUserUseCase(userRepo, eventBus)
 	getUsersUC := app.NewGetUsersUseCase(userRepo)
@@ -240,7 +247,8 @@ func main() {
 	// 12. Создание Middleware
 	// ===========================================
 	authMiddleware := middleware.NewAuthMiddleware(middleware.AuthMiddlewareConfig{
-		TokenParser: tokenParser,
+		TokenParser:    tokenParser,
+		TokenBlacklist: tokenBlacklist,
 		SkipPaths: []string{
 			"/api/v1/health",
 			"/api/v1/ready",

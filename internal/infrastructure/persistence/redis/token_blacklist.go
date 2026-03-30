@@ -30,7 +30,6 @@ func NewTokenBlacklist(config TokenBlacklistConfig) (*TokenBlacklist, error) {
 		DB:       config.RedisDB,
 	})
 
-	// Проверяем подключение
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -48,13 +47,13 @@ func NewTokenBlacklist(config TokenBlacklistConfig) (*TokenBlacklist, error) {
 	}, nil
 }
 
-// Add - добавляет токен в черный список
-func (b *TokenBlacklist) Add(ctx context.Context, tokenID string, expiresAt time.Time) error {
+// AddToken - добавляет токен в черный список (публичный метод)
+func (b *TokenBlacklist) AddToken(ctx context.Context, tokenID string, expiresAt time.Time) error {
 	key := b.getKey(tokenID)
 	ttl := time.Until(expiresAt)
 
 	if ttl <= 0 {
-		return nil // токен уже истек
+		return nil
 	}
 
 	err := b.client.Set(ctx, key, "revoked", ttl).Err()
@@ -65,8 +64,13 @@ func (b *TokenBlacklist) Add(ctx context.Context, tokenID string, expiresAt time
 	return nil
 }
 
-// IsBlacklisted - проверяет, находится ли токен в черном списке
-func (b *TokenBlacklist) IsBlacklisted(ctx context.Context, tokenID string) (bool, error) {
+// Add - алиас для AddToken (для обратной совместимости)
+func (b *TokenBlacklist) Add(ctx context.Context, tokenID string, expiresAt time.Time) error {
+	return b.AddToken(ctx, tokenID, expiresAt)
+}
+
+// IsTokenBlacklisted - проверяет, находится ли токен в черном списке
+func (b *TokenBlacklist) IsTokenBlacklisted(ctx context.Context, tokenID string) (bool, error) {
 	key := b.getKey(tokenID)
 
 	exists, err := b.client.Exists(ctx, key).Result()
@@ -75,6 +79,11 @@ func (b *TokenBlacklist) IsBlacklisted(ctx context.Context, tokenID string) (boo
 	}
 
 	return exists > 0, nil
+}
+
+// IsBlacklisted - алиас для IsTokenBlacklisted (для обратной совместимости)
+func (b *TokenBlacklist) IsBlacklisted(ctx context.Context, tokenID string) (bool, error) {
+	return b.IsTokenBlacklisted(ctx, tokenID)
 }
 
 // Remove - удаляет токен из черного списка
@@ -91,13 +100,11 @@ func (b *TokenBlacklist) Remove(ctx context.Context, tokenID string) error {
 
 // AddUserTokens - добавляет все токены пользователя в черный список
 func (b *TokenBlacklist) AddUserTokens(ctx context.Context, userID uint64, expiresAt time.Time) error {
-	// В реальном проекте нужно хранить список токенов пользователя
-	// Для простоты используем отдельный ключ
 	key := b.getUserKey(userID)
 	ttl := time.Until(expiresAt)
 
 	if ttl <= 0 {
-		ttl = time.Hour // запасной вариант
+		ttl = time.Hour
 	}
 
 	err := b.client.Set(ctx, key, "revoked", ttl).Err()

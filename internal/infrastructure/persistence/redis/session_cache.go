@@ -191,7 +191,6 @@ func (c *SessionCache) DeleteUserSessions(ctx context.Context, userID uint64) er
 
 	for _, sess := range sessions {
 		if err := c.Delete(ctx, sess.ID()); err != nil {
-			// логируем, но продолжаем
 			fmt.Printf("failed to delete session %d: %v\n", sess.ID(), err)
 		}
 	}

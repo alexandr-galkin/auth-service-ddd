@@ -82,18 +82,21 @@ type TokenClaims struct {
 // GenerateAccessToken - генерирует access token
 func (g *TokenGenerator) GenerateAccessToken(userID uint64, userRole, userName string, sessionID uint64) (string, error) {
 	now := time.Now()
+
+	jti := fmt.Sprintf("access-%d-%d-%d", userID, sessionID, now.UnixNano())
+
 	claims := TokenClaims{
 		UserID:    userID,
 		UserRole:  userRole,
 		UserName:  userName,
 		SessionID: sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        jti, // ← это поле должно быть заполнено
 			ExpiresAt: jwt.NewNumericDate(now.Add(g.accessTokenTTL)),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
 			Issuer:    g.issuer,
 			Audience:  jwt.ClaimStrings{g.audience},
-			ID:        fmt.Sprintf("access-%d-%d", userID, now.UnixNano()),
 		},
 	}
 
@@ -104,16 +107,18 @@ func (g *TokenGenerator) GenerateAccessToken(userID uint64, userRole, userName s
 // GenerateRefreshToken - генерирует refresh token
 func (g *TokenGenerator) GenerateRefreshToken(userID uint64, sessionID uint64) (string, error) {
 	now := time.Now()
+	jti := fmt.Sprintf("refresh-%d-%d-%d", userID, sessionID, now.UnixNano())
+
 	claims := TokenClaims{
 		UserID:    userID,
 		SessionID: sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        jti,
 			ExpiresAt: jwt.NewNumericDate(now.Add(g.refreshTokenTTL)),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
 			Issuer:    g.issuer,
 			Audience:  jwt.ClaimStrings{g.audience},
-			ID:        fmt.Sprintf("refresh-%d-%d", userID, now.UnixNano()),
 		},
 	}
 

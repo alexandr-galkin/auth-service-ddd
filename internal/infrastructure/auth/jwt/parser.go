@@ -23,7 +23,6 @@ func NewTokenParser(publicKey *rsa.PublicKey) *TokenParser {
 // ParseAccessToken - парсит и валидирует access token
 func (p *TokenParser) ParseAccessToken(tokenString string) (*TokenClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &TokenClaims{}, func(token *jwt.Token) (interface{}, error) {
-		// Проверяем метод подписи
 		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
@@ -37,11 +36,6 @@ func (p *TokenParser) ParseAccessToken(tokenString string) (*TokenClaims, error)
 	claims, ok := token.Claims.(*TokenClaims)
 	if !ok || !token.Valid {
 		return nil, errors.New("invalid token claims")
-	}
-
-	// Проверяем, что это access token (имеет role)
-	if claims.UserRole == "" {
-		return nil, errors.New("not an access token")
 	}
 
 	return claims, nil
@@ -73,7 +67,7 @@ func (p *TokenParser) ParseRefreshToken(tokenString string) (*TokenClaims, error
 	return claims, nil
 }
 
-// ValidateToken - общая валидация токена (определяет тип автоматически)
+// ValidateToken - общая валидация токена
 func (p *TokenParser) ValidateToken(tokenString string) (*TokenClaims, string, error) {
 	// Сначала пробуем как access token
 	claims, err := p.ParseAccessToken(tokenString)

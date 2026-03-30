@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -196,36 +197,36 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 func (h *AuthHandler) Logout(c *gin.Context) {
 	userID, ok := middleware.GetUserIDFromContext(c.Request.Context())
 	if !ok {
-		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{
-			Error: "unauthorized",
-		})
+		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "unauthorized"})
 		return
 	}
 
 	sessionID, ok := middleware.GetSessionIDFromContext(c.Request.Context())
 	if !ok {
-		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{
-			Error: "session not found",
-		})
+		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "session not found"})
 		return
 	}
+
+	// Получаем token ID из контекста
+	tokenID, ok := middleware.GetTokenIDFromContext(c.Request.Context())
+
+	expiresAt := time.Now().Add(15 * time.Minute)
 
 	result, err := h.logoutUC.Execute(c.Request.Context(), app.LogoutCommand{
 		UserID:    userID,
 		SessionID: sessionID,
+		TokenID:   tokenID,
+		ExpiresAt: expiresAt,
 		Reason:    "user_logout",
 	})
+
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{
-			Error: "internal server error",
-		})
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "internal server error"})
 		return
 	}
 
 	if !result.Success {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{
-			Error: result.Message,
-		})
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: result.Message})
 		return
 	}
 
