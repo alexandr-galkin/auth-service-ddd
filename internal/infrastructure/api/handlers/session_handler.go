@@ -6,31 +6,35 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
-	"auth-service/internal/application/session"
-	"auth-service/internal/domain/session"
+	app "auth-service/internal/application/session"
+	dom "auth-service/internal/domain/session"
 	"auth-service/internal/infrastructure/api/dto"
 	"auth-service/internal/infrastructure/auth/middleware"
 )
 
 type SessionHandler struct {
-	getUserSessionsUC   *session.GetUserSessionsUseCase
-	getSessionDetailsUC *session.GetSessionDetailsUseCase
-	revokeSessionUC     *session.RevokeSessionUseCase
-	extendSessionUC     *session.ExtendSessionUseCase
+	getUserSessionsUC   *app.GetUserSessionsUseCase
+	getSessionDetailsUC *app.GetSessionDetailsUseCase
+	revokeSessionUC     *app.RevokeSessionUseCase
+	extendSessionUC     *app.ExtendSessionUseCase
+	logger              *zap.Logger
 }
 
 func NewSessionHandler(
-	getUserSessionsUC *session.GetUserSessionsUseCase,
-	getSessionDetailsUC *session.GetSessionDetailsUseCase,
-	revokeSessionUC *session.RevokeSessionUseCase,
-	extendSessionUC *session.ExtendSessionUseCase,
+	getUserSessionsUC *app.GetUserSessionsUseCase,
+	getSessionDetailsUC *app.GetSessionDetailsUseCase,
+	revokeSessionUC *app.RevokeSessionUseCase,
+	extendSessionUC *app.ExtendSessionUseCase,
+	logger *zap.Logger,
 ) *SessionHandler {
 	return &SessionHandler{
 		getUserSessionsUC:   getUserSessionsUC,
 		getSessionDetailsUC: getSessionDetailsUC,
 		revokeSessionUC:     revokeSessionUC,
 		extendSessionUC:     extendSessionUC,
+		logger:              logger,
 	}
 }
 
@@ -46,26 +50,34 @@ func NewSessionHandler(
 func (h *SessionHandler) GetMySessions(c *gin.Context) {
 	userID, ok := middleware.GetUserIDFromContext(c.Request.Context())
 	if !ok {
+		h.logger.Error("user_id not found in context")
 		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{
 			Error: "unauthorized",
 		})
 		return
 	}
 
+	h.logger.Info("getting user sessions", zap.Uint64("user_id", userID))
+
 	onlyActive := c.Query("only_active") == "true"
 
-	result, err := h.getUserSessionsUC.Execute(c.Request.Context(), session.GetUserSessionsCommand{
+	result, err := h.getUserSessionsUC.Execute(c.Request.Context(), app.GetUserSessionsCommand{
 		UserID:     userID,
 		OnlyActive: onlyActive,
 		Limit:      100,
 		Offset:     0,
 	})
 	if err != nil {
+		h.logger.Error("failed to get user sessions", zap.Error(err), zap.Uint64("user_id", userID))
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{
 			Error: "internal server error",
 		})
 		return
 	}
+
+	h.logger.Info("sessions retrieved",
+		zap.Uint64("user_id", userID),
+		zap.Int("count", len(result.Sessions)))
 
 	response := make([]dto.SessionInfo, len(result.Sessions))
 	for i, s := range result.Sessions {
@@ -114,12 +126,12 @@ func (h *SessionHandler) GetSessionByID(c *gin.Context) {
 		return
 	}
 
-	result, err := h.getSessionDetailsUC.Execute(c.Request.Context(), session.GetSessionDetailsCommand{
+	result, err := h.getSessionDetailsUC.Execute(c.Request.Context(), app.GetSessionDetailsCommand{
 		SessionID: id,
 		UserID:    userID,
 	})
 	if err != nil {
-		if err == session.ErrSessionNotFound {
+		if err == dom.ErrSessionNotFound {
 			c.JSON(http.StatusNotFound, dto.ErrorResponse{
 				Error: "session not found",
 			})
@@ -190,7 +202,7 @@ func (h *SessionHandler) RevokeSession(c *gin.Context) {
 		performedBy = userID
 	}
 
-	result, err := h.revokeSessionUC.Execute(c.Request.Context(), session.RevokeSessionCommand{
+	result, err := h.revokeSessionUC.Execute(c.Request.Context(), app.RevokeSessionCommand{
 		SessionID:   req.SessionID,
 		UserID:      userID,
 		PerformedBy: performedBy,
@@ -248,7 +260,7 @@ func (h *SessionHandler) ExtendSession(c *gin.Context) {
 		duration = &d
 	}
 
-	result, err := h.extendSessionUC.Execute(c.Request.Context(), session.ExtendSessionCommand{
+	result, err := h.extendSessionUC.Execute(c.Request.Context(), app.ExtendSessionCommand{
 		SessionID: sessionID,
 		UserID:    userID,
 		Duration:  duration,

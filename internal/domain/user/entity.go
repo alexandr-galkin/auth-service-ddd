@@ -23,7 +23,6 @@ type User struct {
 }
 
 // NewUser - создание нового пользователя (конструктор)
-// NewUser - создание нового пользователя
 func NewUser(email string, plainPassword string, name string, passwordHasher PasswordHasher) (*User, error) {
 	// Валидация email
 	emailVO, err := NewEmail(email)
@@ -59,8 +58,8 @@ func NewUser(email string, plainPassword string, name string, passwordHasher Pas
 		email:        emailVO,
 		name:         name,
 		passwordHash: passwordHashVO,
-		status:       UserStatusPending(),
 		role:         UserRoleUser(),
+		status:       UserStatusPending(),
 		lastLoginAt:  nil,
 		createdAt:    now,
 		updatedAt:    now,
@@ -80,8 +79,8 @@ func ReconstructUser(
 	email string,
 	name string,
 	passwordHash string,
-	status string,
 	role string,
+	status string,
 	lastLoginAt *time.Time,
 	createdAt time.Time,
 	updatedAt time.Time,
@@ -115,6 +114,7 @@ func ReconstructUser(
 	return &User{
 		id:           userID,
 		email:        emailVO,
+		name:         name,
 		passwordHash: passwordHashVO,
 		status:       statusVO,
 		role:         roleVO,

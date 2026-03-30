@@ -1,6 +1,7 @@
 package user
 
 import (
+	"auth-service/internal/shared"
 	"context"
 	"fmt"
 
@@ -10,12 +11,12 @@ import (
 // UpdateUserUseCase - сценарий обновления пользователя
 type UpdateUserUseCase struct {
 	userRepo user.Repository
-	eventBus EventBus
+	eventBus shared.EventBus
 }
 
 func NewUpdateUserUseCase(
 	userRepo user.Repository,
-	eventBus EventBus,
+	eventBus shared.EventBus,
 ) *UpdateUserUseCase {
 	return &UpdateUserUseCase{
 		userRepo: userRepo,

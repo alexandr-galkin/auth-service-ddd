@@ -1,6 +1,7 @@
 package user
 
 import (
+	"auth-service/internal/shared"
 	"context"
 	"fmt"
 	"time"
@@ -12,18 +13,13 @@ import (
 type RegisterUserUseCase struct {
 	userRepo       user.Repository
 	passwordHasher user.PasswordHasher
-	eventBus       EventBus
-}
-
-// EventBus - интерфейс шины событий (определяем здесь или в shared)
-type EventBus interface {
-	Publish(ctx context.Context, event user.DomainEvent) error
+	eventBus       shared.EventBus
 }
 
 func NewRegisterUserUseCase(
 	userRepo user.Repository,
 	passwordHasher user.PasswordHasher,
-	eventBus EventBus,
+	eventBus shared.EventBus,
 ) *RegisterUserUseCase {
 	return &RegisterUserUseCase{
 		userRepo:       userRepo,
@@ -47,35 +43,36 @@ type RegisterUserResult struct {
 }
 
 func (uc *RegisterUserUseCase) Execute(ctx context.Context, cmd RegisterUserCommand) (*RegisterUserResult, error) {
-	// Проверяем, не существует ли пользователь
+	// Проверяем существование
 	exists, err := uc.userRepo.ExistsByEmail(ctx, cmd.Email)
 	if err != nil {
-		return nil, fmt.Errorf("checking email existence: %w", err)
+		return nil, fmt.Errorf("checking email: %w", err)
 	}
 	if exists {
 		return nil, user.ErrUserAlreadyExists
 	}
 
-	// Создаем доменный объект
-	newUser, err := user.NewUser(cmd.Email, cmd.Password, cmd.Name, uc.passwordHasher)
+	// Создаем пользователя
+	u, err := user.NewUser(cmd.Email, cmd.Password, cmd.Name, uc.passwordHasher)
 	if err != nil {
 		return nil, fmt.Errorf("creating user: %w", err)
 	}
 
-	// Сохраняем пользователя
-	if err := uc.userRepo.Save(ctx, newUser); err != nil {
+	// Сохраняем и получаем ID
+	userID, err := uc.userRepo.Save(ctx, u)
+	if err != nil {
 		return nil, fmt.Errorf("saving user: %w", err)
 	}
 
 	// Публикуем события
-	for _, event := range newUser.Events() {
+	for _, event := range u.Events() {
 		uc.eventBus.Publish(ctx, event)
 	}
-	newUser.ClearEvents()
+	u.ClearEvents()
 
 	return &RegisterUserResult{
-		UserID:    newUser.ID(),
-		Email:     newUser.Email(),
-		CreatedAt: newUser.CreatedAt(),
+		UserID:    userID, // ← используем реальный ID из БД
+		Email:     u.Email(),
+		CreatedAt: u.CreatedAt(),
 	}, nil
 }

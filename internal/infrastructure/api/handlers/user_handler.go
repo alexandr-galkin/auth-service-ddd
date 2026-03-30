@@ -6,22 +6,22 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"auth-service/internal/application/user"
-	"auth-service/internal/domain/user"
+	app "auth-service/internal/application/user"
+	dom "auth-service/internal/domain/user"
 	"auth-service/internal/infrastructure/api/dto"
 	"auth-service/internal/infrastructure/auth/middleware"
 )
 
 type UserHandler struct {
-	getUserUC    *user.GetUserUseCase
-	updateUserUC *user.UpdateUserUseCase
-	getUsersUC   *user.GetUsersUseCase
+	getUserUC    *app.GetUserUseCase
+	updateUserUC *app.UpdateUserUseCase
+	getUsersUC   *app.GetUsersUseCase
 }
 
 func NewUserHandler(
-	getUserUC *user.GetUserUseCase,
-	updateUserUC *user.UpdateUserUseCase,
-	getUsersUC *user.GetUsersUseCase,
+	getUserUC *app.GetUserUseCase,
+	updateUserUC *app.UpdateUserUseCase,
+	getUsersUC *app.GetUsersUseCase,
 ) *UserHandler {
 	return &UserHandler{
 		getUserUC:    getUserUC,
@@ -30,14 +30,6 @@ func NewUserHandler(
 	}
 }
 
-// GetCurrentUser - получение текущего пользователя
-// @Summary Получение текущего пользователя
-// @Tags Users
-// @Security BearerAuth
-// @Produce json
-// @Success 200 {object} dto.UserInfo
-// @Failure 401 {object} dto.ErrorResponse
-// @Router /users/me [get]
 func (h *UserHandler) GetCurrentUser(c *gin.Context) {
 	userID, ok := middleware.GetUserIDFromContext(c.Request.Context())
 	if !ok {
@@ -47,11 +39,11 @@ func (h *UserHandler) GetCurrentUser(c *gin.Context) {
 		return
 	}
 
-	result, err := h.getUserUC.Execute(c.Request.Context(), user.GetUserCommand{
+	result, err := h.getUserUC.Execute(c.Request.Context(), app.GetUserCommand{
 		UserID: userID,
 	})
 	if err != nil {
-		if err == user.ErrUserNotFound {
+		if err == dom.ErrUserNotFound {
 			c.JSON(http.StatusNotFound, dto.ErrorResponse{
 				Error: "user not found",
 			})
@@ -75,19 +67,7 @@ func (h *UserHandler) GetCurrentUser(c *gin.Context) {
 	})
 }
 
-// GetUserByID - получение пользователя по ID
-// @Summary Получение пользователя по ID
-// @Tags Users
-// @Security BearerAuth
-// @Produce json
-// @Param id path int true "ID пользователя"
-// @Success 200 {object} dto.UserInfo
-// @Failure 401 {object} dto.ErrorResponse
-// @Failure 403 {object} dto.ErrorResponse
-// @Failure 404 {object} dto.ErrorResponse
-// @Router /users/{id} [get]
 func (h *UserHandler) GetUserByID(c *gin.Context) {
-	// Проверяем права (админ или свой профиль)
 	currentUserID, _ := middleware.GetUserIDFromContext(c.Request.Context())
 	currentRole, _ := middleware.GetUserRoleFromContext(c.Request.Context())
 
@@ -99,7 +79,6 @@ func (h *UserHandler) GetUserByID(c *gin.Context) {
 		return
 	}
 
-	// Проверяем доступ
 	if currentUserID != id && currentRole != "admin" {
 		c.JSON(http.StatusForbidden, dto.ErrorResponse{
 			Error: "access denied",
@@ -107,11 +86,11 @@ func (h *UserHandler) GetUserByID(c *gin.Context) {
 		return
 	}
 
-	result, err := h.getUserUC.Execute(c.Request.Context(), user.GetUserCommand{
+	result, err := h.getUserUC.Execute(c.Request.Context(), app.GetUserCommand{
 		UserID: id,
 	})
 	if err != nil {
-		if err == user.ErrUserNotFound {
+		if err == dom.ErrUserNotFound {
 			c.JSON(http.StatusNotFound, dto.ErrorResponse{
 				Error: "user not found",
 			})
@@ -135,17 +114,6 @@ func (h *UserHandler) GetUserByID(c *gin.Context) {
 	})
 }
 
-// UpdateCurrentUser - обновление текущего пользователя
-// @Summary Обновление текущего пользователя
-// @Tags Users
-// @Security BearerAuth
-// @Accept json
-// @Produce json
-// @Param request body dto.UpdateUserRequest true "Данные для обновления"
-// @Success 200 {object} dto.UserInfo
-// @Failure 400 {object} dto.ErrorResponse
-// @Failure 401 {object} dto.ErrorResponse
-// @Router /users/me [put]
 func (h *UserHandler) UpdateCurrentUser(c *gin.Context) {
 	userID, ok := middleware.GetUserIDFromContext(c.Request.Context())
 	if !ok {
@@ -164,7 +132,7 @@ func (h *UserHandler) UpdateCurrentUser(c *gin.Context) {
 		return
 	}
 
-	cmd := user.UpdateUserCommand{
+	cmd := app.UpdateUserCommand{
 		UserID:      userID,
 		PerformedBy: userID,
 	}
@@ -193,21 +161,7 @@ func (h *UserHandler) UpdateCurrentUser(c *gin.Context) {
 	c.JSON(http.StatusOK, result.User)
 }
 
-// GetUsers - получение списка пользователей (только для админов)
-// @Summary Получение списка пользователей
-// @Tags Users
-// @Security BearerAuth
-// @Produce json
-// @Param limit query int false "Лимит" default(20)
-// @Param offset query int false "Смещение" default(0)
-// @Param status query string false "Фильтр по статусу"
-// @Param role query string false "Фильтр по роли"
-// @Success 200 {object} dto.UserListResponse
-// @Failure 401 {object} dto.ErrorResponse
-// @Failure 403 {object} dto.ErrorResponse
-// @Router /users [get]
 func (h *UserHandler) GetUsers(c *gin.Context) {
-	// Проверяем права (только админ)
 	currentRole, _ := middleware.GetUserRoleFromContext(c.Request.Context())
 	if currentRole != "admin" {
 		c.JSON(http.StatusForbidden, dto.ErrorResponse{
@@ -225,7 +179,6 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 		return
 	}
 
-	// Здесь можно добавить фильтрацию по статусу и роли
 	users, err := h.getUsersUC.Execute(c.Request.Context())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{
@@ -234,7 +187,6 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 		return
 	}
 
-	// Пагинация в памяти (в реальном проекте пагинация в БД)
 	total := len(users)
 	start := pagination.Offset
 	end := pagination.Offset + pagination.GetLimit()

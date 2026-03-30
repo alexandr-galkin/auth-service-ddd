@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: pass
       POSTGRES_DB: authdb
     ports:
-      - "5432:5432"
+      - "5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./migrations:/docker-entrypoint-initdb.d

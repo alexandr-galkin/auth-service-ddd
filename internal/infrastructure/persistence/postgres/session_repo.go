@@ -17,11 +17,6 @@ type SessionRepository struct {
 	db *pgxpool.Pool
 }
 
-func (r *SessionRepository) Update(ctx context.Context, session *session.Session) error {
-	//TODO implement me
-	panic("implement me")
-}
-
 // NewSessionRepository - создает новый репозиторий сессий
 func NewSessionRepository(db *pgxpool.Pool) session.Repository {
 	return &SessionRepository{
@@ -31,25 +26,25 @@ func NewSessionRepository(db *pgxpool.Pool) session.Repository {
 
 // SessionModel - модель сессии для БД
 type SessionModel struct {
-	ID           uint64       `db:"id"`
-	UserID       uint64       `db:"user_id"`
-	Status       string       `db:"status"`
-	UserAgent    string       `db:"user_agent"`
-	IPAddress    string       `db:"ip_address"`
-	ExpiresAt    time.Time    `db:"expires_at"`
-	LastActivity time.Time    `db:"last_activity"`
-	CreatedAt    time.Time    `db:"created_at"`
-	UpdatedAt    time.Time    `db:"updated_at"`
-	ClosedAt     sql.NullTime `db:"closed_at"`
-	ClosedReason string       `db:"closed_reason"`
+	ID           uint64         `db:"id"`
+	UserID       uint64         `db:"user_id"`
+	Status       string         `db:"status"`
+	UserAgent    string         `db:"user_agent"`
+	IPAddress    string         `db:"ip_address"`
+	ExpiresAt    time.Time      `db:"expires_at"`
+	LastActivity time.Time      `db:"last_activity"`
+	CreatedAt    time.Time      `db:"created_at"`
+	UpdatedAt    time.Time      `db:"updated_at"`
+	ClosedAt     sql.NullTime   `db:"closed_at"`
+	ClosedReason sql.NullString `db:"closed_reason"`
 }
 
-// Save - сохраняет сессию (создание или обновление)
+// Save - сохраняет сессию
 func (r *SessionRepository) Save(ctx context.Context, s *session.Session) (uint64, error) {
 	if s.ID() == 0 {
 		return r.create(ctx, s)
 	}
-	return s.ID(), r.update(ctx, s)
+	return s.ID(), r.Update(ctx, s)
 }
 
 // create - создание новой сессии
@@ -79,8 +74,8 @@ func (r *SessionRepository) create(ctx context.Context, s *session.Session) (uin
 	return id, nil
 }
 
-// update - обновление существующей сессии
-func (r *SessionRepository) update(ctx context.Context, s *session.Session) error {
+// Update - обновление существующей сессии
+func (r *SessionRepository) Update(ctx context.Context, s *session.Session) error {
 	query := `
 		UPDATE sessions 
 		SET status = $1, expires_at = $2, last_activity = $3, updated_at = $4, 
@@ -93,13 +88,18 @@ func (r *SessionRepository) update(ctx context.Context, s *session.Session) erro
 		closedAt = sql.NullTime{Time: *s.ClosedAt(), Valid: true}
 	}
 
+	var closedReason sql.NullString
+	if s.ClosedReason() != "" {
+		closedReason = sql.NullString{String: s.ClosedReason(), Valid: true}
+	}
+
 	_, err := r.db.Exec(ctx, query,
 		s.Status(),
 		s.ExpiresAt(),
 		s.LastActivity(),
-		s.UpdatedAt(),
+		time.Now(),
 		closedAt,
-		s.ClosedReason(),
+		closedReason,
 		s.ID(),
 	)
 
@@ -120,7 +120,6 @@ func (r *SessionRepository) FindByID(ctx context.Context, id uint64) (*session.S
 	`
 
 	var model SessionModel
-	var closedAt sql.NullTime
 
 	err := r.db.QueryRow(ctx, query, id).Scan(
 		&model.ID,
@@ -132,7 +131,7 @@ func (r *SessionRepository) FindByID(ctx context.Context, id uint64) (*session.S
 		&model.LastActivity,
 		&model.CreatedAt,
 		&model.UpdatedAt,
-		&closedAt,
+		&model.ClosedAt,
 		&model.ClosedReason,
 	)
 
@@ -143,7 +142,7 @@ func (r *SessionRepository) FindByID(ctx context.Context, id uint64) (*session.S
 		return nil, fmt.Errorf("finding session by id: %w", err)
 	}
 
-	return r.modelToDomain(model, closedAt)
+	return r.modelToDomain(model)
 }
 
 // FindByUserID - находит все сессии пользователя
@@ -165,7 +164,6 @@ func (r *SessionRepository) FindByUserID(ctx context.Context, userID uint64) ([]
 	var sessions []*session.Session
 	for rows.Next() {
 		var model SessionModel
-		var closedAt sql.NullTime
 
 		if err := rows.Scan(
 			&model.ID,
@@ -177,13 +175,13 @@ func (r *SessionRepository) FindByUserID(ctx context.Context, userID uint64) ([]
 			&model.LastActivity,
 			&model.CreatedAt,
 			&model.UpdatedAt,
-			&closedAt,
+			&model.ClosedAt,
 			&model.ClosedReason,
 		); err != nil {
 			return nil, fmt.Errorf("scanning session: %w", err)
 		}
 
-		s, err := r.modelToDomain(model, closedAt)
+		s, err := r.modelToDomain(model)
 		if err != nil {
 			return nil, err
 		}
@@ -212,7 +210,6 @@ func (r *SessionRepository) FindActiveByUserID(ctx context.Context, userID uint6
 	var sessions []*session.Session
 	for rows.Next() {
 		var model SessionModel
-		var closedAt sql.NullTime
 
 		if err := rows.Scan(
 			&model.ID,
@@ -224,13 +221,13 @@ func (r *SessionRepository) FindActiveByUserID(ctx context.Context, userID uint6
 			&model.LastActivity,
 			&model.CreatedAt,
 			&model.UpdatedAt,
-			&closedAt,
+			&model.ClosedAt,
 			&model.ClosedReason,
 		); err != nil {
 			return nil, fmt.Errorf("scanning session: %w", err)
 		}
 
-		s, err := r.modelToDomain(model, closedAt)
+		s, err := r.modelToDomain(model)
 		if err != nil {
 			return nil, err
 		}
@@ -260,7 +257,6 @@ func (r *SessionRepository) FindActive(ctx context.Context, limit int) ([]*sessi
 	var sessions []*session.Session
 	for rows.Next() {
 		var model SessionModel
-		var closedAt sql.NullTime
 
 		if err := rows.Scan(
 			&model.ID,
@@ -272,13 +268,13 @@ func (r *SessionRepository) FindActive(ctx context.Context, limit int) ([]*sessi
 			&model.LastActivity,
 			&model.CreatedAt,
 			&model.UpdatedAt,
-			&closedAt,
+			&model.ClosedAt,
 			&model.ClosedReason,
 		); err != nil {
 			return nil, fmt.Errorf("scanning session: %w", err)
 		}
 
-		s, err := r.modelToDomain(model, closedAt)
+		s, err := r.modelToDomain(model)
 		if err != nil {
 			return nil, err
 		}
@@ -308,7 +304,6 @@ func (r *SessionRepository) FindExpired(ctx context.Context, limit int) ([]*sess
 	var sessions []*session.Session
 	for rows.Next() {
 		var model SessionModel
-		var closedAt sql.NullTime
 
 		if err := rows.Scan(
 			&model.ID,
@@ -320,13 +315,13 @@ func (r *SessionRepository) FindExpired(ctx context.Context, limit int) ([]*sess
 			&model.LastActivity,
 			&model.CreatedAt,
 			&model.UpdatedAt,
-			&closedAt,
+			&model.ClosedAt,
 			&model.ClosedReason,
 		); err != nil {
 			return nil, fmt.Errorf("scanning session: %w", err)
 		}
 
-		s, err := r.modelToDomain(model, closedAt)
+		s, err := r.modelToDomain(model)
 		if err != nil {
 			return nil, err
 		}
@@ -409,10 +404,15 @@ func (r *SessionRepository) CountActive(ctx context.Context) (int64, error) {
 }
 
 // modelToDomain - конвертирует модель БД в доменный объект
-func (r *SessionRepository) modelToDomain(model SessionModel, closedAt sql.NullTime) (*session.Session, error) {
+func (r *SessionRepository) modelToDomain(model SessionModel) (*session.Session, error) {
 	var closed *time.Time
-	if closedAt.Valid {
-		closed = &closedAt.Time
+	if model.ClosedAt.Valid {
+		closed = &model.ClosedAt.Time
+	}
+
+	var closedReason string
+	if model.ClosedReason.Valid {
+		closedReason = model.ClosedReason.String
 	}
 
 	return session.ReconstructSession(
@@ -426,6 +426,6 @@ func (r *SessionRepository) modelToDomain(model SessionModel, closedAt sql.NullT
 		model.CreatedAt,
 		model.UpdatedAt,
 		closed,
-		model.ClosedReason,
+		closedReason,
 	)
 }

@@ -2,40 +2,29 @@ package shared
 
 import (
 	"context"
-	"sync"
 )
 
-// EventBus - интерфейс шины событий
+// DomainEvent - интерфейс доменного события (опционально)
+type DomainEvent interface {
+	EventName() string
+	AggregateID() uint64
+}
+
+// EventBus - универсальный интерфейс шины событий
+// Принимает любой тип события
 type EventBus interface {
 	Publish(ctx context.Context, event interface{}) error
-	Subscribe(handler func(event interface{}))
 }
 
 // InMemoryEventBus - in-memory реализация шины событий
-type InMemoryEventBus struct {
-	mu       sync.RWMutex
-	handlers []func(event interface{})
-}
+type InMemoryEventBus struct{}
 
 func NewInMemoryEventBus() *InMemoryEventBus {
-	return &InMemoryEventBus{
-		handlers: make([]func(event interface{}), 0),
-	}
+	return &InMemoryEventBus{}
 }
 
 func (b *InMemoryEventBus) Publish(ctx context.Context, event interface{}) error {
-	b.mu.RLock()
-	handlers := b.handlers
-	b.mu.RUnlock()
-
-	for _, handler := range handlers {
-		go handler(event)
-	}
+	// В реальном проекте здесь отправка в Kafka/RabbitMQ
+	// Для разработки просто игнорируем
 	return nil
-}
-
-func (b *InMemoryEventBus) Subscribe(handler func(event interface{})) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.handlers = append(b.handlers, handler)
 }

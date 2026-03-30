@@ -6,7 +6,7 @@ import "context"
 // Определяется в домене, реализуется в инфраструктуре
 type Repository interface {
 	// Save сохраняет пользователя (создание или обновление)
-	Save(ctx context.Context, user *User) error
+	Save(ctx context.Context, user *User) (uint64, error)
 
 	Update(ctx context.Context, user *User) error
 

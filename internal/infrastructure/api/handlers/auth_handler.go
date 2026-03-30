@@ -2,36 +2,35 @@ package handlers
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
-	"auth-service/internal/application/user"
-	"auth-service/internal/domain/user"
+	app "auth-service/internal/application/user"
+	dom "auth-service/internal/domain/user"
 	"auth-service/internal/infrastructure/api/dto"
 	"auth-service/internal/infrastructure/auth/middleware"
 )
 
 type AuthHandler struct {
-	registerUC       *user.RegisterUserUseCase
-	loginUC          *user.LoginUserUseCase
-	refreshTokenUC   *user.RefreshTokenUseCase
-	changePasswordUC *user.ChangePasswordUseCase
-	resetPasswordUC  *user.ResetPasswordUseCase
-	forgotPasswordUC *user.RequestPasswordResetUseCase
-	verifyEmailUC    *user.VerifyEmailUseCase
-	logoutUC         *user.LogoutUseCase
+	registerUC       *app.RegisterUserUseCase
+	loginUC          *app.LoginUserUseCase
+	refreshTokenUC   *app.RefreshTokenUseCase
+	changePasswordUC *app.ChangePasswordUseCase
+	resetPasswordUC  *app.ResetPasswordUseCase
+	forgotPasswordUC *app.RequestPasswordResetUseCase
+	verifyEmailUC    *app.VerifyEmailUseCase
+	logoutUC         *app.LogoutUseCase
 }
 
 func NewAuthHandler(
-	registerUC *user.RegisterUserUseCase,
-	loginUC *user.LoginUserUseCase,
-	refreshTokenUC *user.RefreshTokenUseCase,
-	changePasswordUC *user.ChangePasswordUseCase,
-	resetPasswordUC *user.ResetPasswordUseCase,
-	forgotPasswordUC *user.RequestPasswordResetUseCase,
-	verifyEmailUC *user.VerifyEmailUseCase,
-	logoutUC *user.LogoutUseCase,
+	registerUC *app.RegisterUserUseCase,
+	loginUC *app.LoginUserUseCase,
+	refreshTokenUC *app.RefreshTokenUseCase,
+	changePasswordUC *app.ChangePasswordUseCase,
+	resetPasswordUC *app.ResetPasswordUseCase,
+	forgotPasswordUC *app.RequestPasswordResetUseCase,
+	verifyEmailUC *app.VerifyEmailUseCase,
+	logoutUC *app.LogoutUseCase,
 ) *AuthHandler {
 	return &AuthHandler{
 		registerUC:       registerUC,
@@ -65,14 +64,14 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	result, err := h.registerUC.Execute(c.Request.Context(), user.RegisterUserCommand{
+	result, err := h.registerUC.Execute(c.Request.Context(), app.RegisterUserCommand{
 		Email:    req.Email,
 		Password: req.Password,
 		Name:     req.Name,
 	})
 	if err != nil {
 		switch err {
-		case user.ErrUserAlreadyExists:
+		case dom.ErrUserAlreadyExists:
 			c.JSON(http.StatusConflict, dto.ErrorResponse{
 				Error: "user already exists",
 			})
@@ -111,14 +110,14 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	result, err := h.loginUC.Execute(c.Request.Context(), user.LoginUserCommand{
+	result, err := h.loginUC.Execute(c.Request.Context(), app.LoginUserCommand{
 		Email:     req.Email,
 		Password:  req.Password,
 		UserAgent: c.GetHeader("User-Agent"),
 		IPAddress: c.ClientIP(),
 	})
 	if err != nil {
-		if err == user.ErrInvalidCredentials {
+		if err == dom.ErrInvalidCredentials {
 			c.JSON(http.StatusUnauthorized, dto.ErrorResponse{
 				Error: "invalid credentials",
 			})
@@ -167,7 +166,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	result, err := h.refreshTokenUC.Execute(c.Request.Context(), user.RefreshTokenCommand{
+	result, err := h.refreshTokenUC.Execute(c.Request.Context(), app.RefreshTokenCommand{
 		RefreshToken: req.RefreshToken,
 	})
 	if err != nil {
@@ -203,12 +202,15 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 
-	sessionID, _ := middleware.GetSessionIDFromContext(c.Request.Context())
+	sessionID, ok := middleware.GetSessionIDFromContext(c.Request.Context())
+	if !ok {
+		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{
+			Error: "session not found",
+		})
+		return
+	}
 
-	var req dto.RevokeSessionRequest
-	c.ShouldBindJSON(&req)
-
-	result, err := h.logoutUC.Execute(c.Request.Context(), user.LogoutCommand{
+	result, err := h.logoutUC.Execute(c.Request.Context(), app.LogoutCommand{
 		UserID:    userID,
 		SessionID: sessionID,
 		Reason:    "user_logout",
@@ -220,8 +222,15 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 
+	if !result.Success {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{
+			Error: result.Message,
+		})
+		return
+	}
+
 	c.JSON(http.StatusOK, dto.SuccessResponse{
-		Success: result.Success,
+		Success: true,
 		Message: result.Message,
 	})
 }
@@ -255,7 +264,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 
-	result, err := h.changePasswordUC.Execute(c.Request.Context(), user.ChangePasswordCommand{
+	result, err := h.changePasswordUC.Execute(c.Request.Context(), app.ChangePasswordCommand{
 		UserID:      userID,
 		OldPassword: req.OldPassword,
 		NewPassword: req.NewPassword,
@@ -299,7 +308,7 @@ func (h *AuthHandler) ForgotPassword(c *gin.Context) {
 		return
 	}
 
-	result, err := h.forgotPasswordUC.Execute(c.Request.Context(), user.RequestPasswordResetCommand{
+	result, err := h.forgotPasswordUC.Execute(c.Request.Context(), app.RequestPasswordResetCommand{
 		Email: req.Email,
 	})
 	if err != nil {
@@ -334,7 +343,7 @@ func (h *AuthHandler) ResetPassword(c *gin.Context) {
 		return
 	}
 
-	result, err := h.resetPasswordUC.Execute(c.Request.Context(), user.ResetPasswordCommand{
+	result, err := h.resetPasswordUC.Execute(c.Request.Context(), app.ResetPasswordCommand{
 		Token:       req.Token,
 		NewPassword: req.NewPassword,
 	})
@@ -381,7 +390,7 @@ func (h *AuthHandler) VerifyEmail(c *gin.Context) {
 	// Для простоты используем временное решение
 	userID, _ := middleware.GetUserIDFromContext(c.Request.Context())
 
-	result, err := h.verifyEmailUC.Execute(c.Request.Context(), user.VerifyEmailCommand{
+	result, err := h.verifyEmailUC.Execute(c.Request.Context(), app.VerifyEmailCommand{
 		UserID:            userID,
 		VerificationToken: req.Token,
 	})

@@ -1,6 +1,7 @@
 package user
 
 import (
+	"auth-service/internal/shared"
 	"context"
 	"fmt"
 	"time"
@@ -31,13 +32,13 @@ type PasswordResetTokenRepository interface {
 type RequestPasswordResetUseCase struct {
 	userRepo  user.Repository
 	tokenRepo PasswordResetTokenRepository
-	eventBus  EventBus
+	eventBus  shared.EventBus
 }
 
 func NewRequestPasswordResetUseCase(
 	userRepo user.Repository,
 	tokenRepo PasswordResetTokenRepository,
-	eventBus EventBus,
+	eventBus shared.EventBus,
 ) *RequestPasswordResetUseCase {
 	return &RequestPasswordResetUseCase{
 		userRepo:  userRepo,
@@ -118,14 +119,14 @@ type ResetPasswordUseCase struct {
 	userRepo       user.Repository
 	tokenRepo      PasswordResetTokenRepository
 	passwordHasher user.PasswordHasher
-	eventBus       EventBus
+	eventBus       shared.EventBus
 }
 
 func NewResetPasswordUseCase(
 	userRepo user.Repository,
 	tokenRepo PasswordResetTokenRepository,
 	passwordHasher user.PasswordHasher,
-	eventBus EventBus,
+	eventBus shared.EventBus,
 ) *ResetPasswordUseCase {
 	return &ResetPasswordUseCase{
 		userRepo:       userRepo,

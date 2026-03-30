@@ -115,6 +115,7 @@ var validStatuses = map[string]bool{
 	"disabled": true,
 	"pending":  true,
 	"banned":   true,
+	"user":     true,
 }
 
 func NewUserStatus(status string) (UserStatus, error) {
@@ -144,6 +145,11 @@ func UserStatusPending() UserStatus {
 
 func UserStatusBanned() UserStatus {
 	s, _ := NewUserStatus("banned")
+	return s
+}
+
+func UserStatusUser() UserStatus {
+	s, _ := NewUserStatus("user")
 	return s
 }
 

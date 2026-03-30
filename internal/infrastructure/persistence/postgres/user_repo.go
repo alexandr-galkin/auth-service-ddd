@@ -38,16 +38,16 @@ type UserModel struct {
 	DeletedAt   sql.NullTime `db:"deleted_at"`
 }
 
-// Save - сохраняет пользователя (создание или обновление)
-func (r *UserRepository) Save(ctx context.Context, u *user.User) error {
+// Save - сохраняет пользователя и возвращает ID
+func (r *UserRepository) Save(ctx context.Context, u *user.User) (uint64, error) {
 	if u.ID() == 0 {
 		return r.create(ctx, u)
 	}
-	return r.update(ctx, u)
+	return u.ID(), r.update(ctx, u)
 }
 
 // create - создание нового пользователя
-func (r *UserRepository) create(ctx context.Context, u *user.User) error {
+func (r *UserRepository) create(ctx context.Context, u *user.User) (uint64, error) {
 	query := `
 		INSERT INTO users (email, name, password, role, status, last_login_at, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -72,13 +72,10 @@ func (r *UserRepository) create(ctx context.Context, u *user.User) error {
 	).Scan(&id)
 
 	if err != nil {
-		return fmt.Errorf("creating user: %w", err)
+		return 0, fmt.Errorf("creating user: %w", err)
 	}
 
-	// В реальном проекте здесь нужно обновить ID в доменном объекте
-	// Но так как User - value object, мы возвращаем ID наружу
-
-	return nil
+	return id, nil
 }
 
 // update - обновление существующего пользователя
@@ -86,17 +83,14 @@ func (r *UserRepository) update(ctx context.Context, u *user.User) error {
 	query := `
 		UPDATE users 
 		SET email = $1, name = $2, password = $3, role = $4, 
-		    status = $5, last_login_at = $6, updated_at = $7, deleted_at = $8
-		WHERE id = $9
+		    status = $5, last_login_at = $6, updated_at = $7
+		WHERE id = $8
 	`
 
 	var lastLoginAt sql.NullTime
 	if u.LastLoginAt() != nil {
 		lastLoginAt = sql.NullTime{Time: *u.LastLoginAt(), Valid: true}
 	}
-
-	var deletedAt sql.NullTime
-	// В реальном проекте нужно добавить метод IsDeleted() в User
 
 	_, err := r.db.Exec(ctx, query,
 		u.Email(),
@@ -105,8 +99,7 @@ func (r *UserRepository) update(ctx context.Context, u *user.User) error {
 		u.Role(),
 		u.Status(),
 		lastLoginAt,
-		u.UpdatedAt(),
-		deletedAt,
+		time.Now(),
 		u.ID(),
 	)
 
@@ -153,6 +146,7 @@ func (r *UserRepository) FindByID(ctx context.Context, id uint64) (*user.User, e
 }
 
 // FindByEmail - поиск пользователя по email
+// FindByEmail - поиск пользователя по email
 func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*user.User, error) {
 	query := `
 		SELECT id, email, name, password, role, status, last_login_at, created_at, updated_at, deleted_at
@@ -163,6 +157,8 @@ func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*user.U
 	var model UserModel
 	var lastLoginAt sql.NullTime
 	var deletedAt sql.NullTime
+
+	fmt.Printf("Finding user by email: %s\n", email) // временное логирование
 
 	err := r.db.QueryRow(ctx, query, email).Scan(
 		&model.ID,
@@ -179,10 +175,15 @@ func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*user.U
 
 	if err != nil {
 		if err == pgx.ErrNoRows {
+			fmt.Printf("User not found: %s\n", email)
 			return nil, user.ErrUserNotFound
 		}
+		fmt.Printf("Error finding user: %v\n", err)
 		return nil, fmt.Errorf("finding user by email: %w", err)
 	}
+
+	fmt.Printf("User found: ID=%d, Email=%s, Status=%s, Role=%s\n",
+		model.ID, model.Email, model.Status, model.Role)
 
 	return r.modelToDomain(model, lastLoginAt, deletedAt)
 }
@@ -495,16 +496,21 @@ func (r *UserRepository) modelToDomain(model UserModel, lastLoginAt, deletedAt s
 		deleted = &deletedAt.Time
 	}
 
+	fmt.Printf("Reconstructing user: ID=%d, Email=%s, Role=%s, Status=%s\n",
+		model.ID, model.Email, model.Role, model.Status)
+
+	// Правильный порядок аргументов:
+	// ReconstructUser(id, email, name, passwordHash, role, status, lastLoginAt, createdAt, updatedAt, deletedAt)
 	return user.ReconstructUser(
-		model.ID,
-		model.Email,
-		model.Name,
-		model.Password,
-		model.Role,
-		model.Status,
-		lastLogin,
-		model.CreatedAt,
-		model.UpdatedAt,
-		deleted,
+		model.ID,        // id
+		model.Email,     // email
+		model.Name,      // name
+		model.Password,  // passwordHash
+		model.Role,      // role ← здесь role
+		model.Status,    // status ← здесь status
+		lastLogin,       // lastLoginAt
+		model.CreatedAt, // createdAt
+		model.UpdatedAt, // updatedAt
+		deleted,         // deletedAt
 	)
 }

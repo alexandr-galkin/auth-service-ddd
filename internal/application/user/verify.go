@@ -1,6 +1,7 @@
 package user
 
 import (
+	"auth-service/internal/shared"
 	"context"
 	"fmt"
 
@@ -10,12 +11,12 @@ import (
 // VerifyEmailUseCase - сценарий подтверждения email
 type VerifyEmailUseCase struct {
 	userRepo user.Repository
-	eventBus EventBus
+	eventBus shared.EventBus
 }
 
 func NewVerifyEmailUseCase(
 	userRepo user.Repository,
-	eventBus EventBus,
+	eventBus shared.EventBus,
 ) *VerifyEmailUseCase {
 	return &VerifyEmailUseCase{
 		userRepo: userRepo,

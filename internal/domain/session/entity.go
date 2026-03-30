@@ -17,7 +17,7 @@ type Session struct {
 	createdAt    time.Time
 	updatedAt    time.Time
 	closedAt     *time.Time
-	closedReason string
+	closedReason string // ← изменили на string
 
 	// Domain Events
 	events []DomainEvent

@@ -6,39 +6,40 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/go-redis/v9" // ← это правильный импорт
 	"go.uber.org/zap"
 
 	"auth-service/internal/application/session"
-	"auth-service/internal/application/user"
-	"auth-service/internal/domain/user"
+	app "auth-service/internal/application/user"
+	_ "auth-service/internal/domain/user"
 	"auth-service/internal/infrastructure/api"
 	"auth-service/internal/infrastructure/api/handlers"
 	"auth-service/internal/infrastructure/auth/jwt"
 	"auth-service/internal/infrastructure/auth/middleware"
 	"auth-service/internal/infrastructure/auth/password"
 	"auth-service/internal/infrastructure/persistence/postgres"
-	"auth-service/internal/infrastructure/persistence/redis"
+	_ "auth-service/internal/infrastructure/persistence/redis"
+	"auth-service/internal/shared"
 )
 
 // PasswordResetTokenRepository - интерфейс для токенов сброса
 type PasswordResetTokenRepository interface {
-	Save(ctx context.Context, token *user.PasswordResetToken) error
-	FindByToken(ctx context.Context, token string) (*user.PasswordResetToken, error)
+	Save(ctx context.Context, token *app.PasswordResetToken) error
+	FindByToken(ctx context.Context, token string) (*app.PasswordResetToken, error)
 	Delete(ctx context.Context, tokenID uint64) error
 	DeleteByUserID(ctx context.Context, userID uint64) error
-	Update(ctx context.Context, token *user.PasswordResetToken) error
+	Update(ctx context.Context, token *app.PasswordResetToken) error
 }
 
 // mockResetTokenRepo - временная реализация
 type mockResetTokenRepo struct{}
 
-func (m *mockResetTokenRepo) Save(ctx context.Context, token *user.PasswordResetToken) error {
+func (m *mockResetTokenRepo) Save(ctx context.Context, token *app.PasswordResetToken) error {
 	return nil
 }
 
-func (m *mockResetTokenRepo) FindByToken(ctx context.Context, token string) (*user.PasswordResetToken, error) {
-	return &user.PasswordResetToken{
+func (m *mockResetTokenRepo) FindByToken(ctx context.Context, token string) (*app.PasswordResetToken, error) {
+	return &app.PasswordResetToken{
 		ID:        1,
 		UserID:    1,
 		Token:     token,
@@ -56,14 +57,7 @@ func (m *mockResetTokenRepo) DeleteByUserID(ctx context.Context, userID uint64) 
 	return nil
 }
 
-func (m *mockResetTokenRepo) Update(ctx context.Context, token *user.PasswordResetToken) error {
-	return nil
-}
-
-// InMemoryEventBus - простая реализация
-type InMemoryEventBus struct{}
-
-func (b *InMemoryEventBus) Publish(ctx context.Context, event interface{}) error {
+func (m *mockResetTokenRepo) Update(ctx context.Context, token *app.PasswordResetToken) error {
 	return nil
 }
 
@@ -103,7 +97,7 @@ func main() {
 	// ===========================================
 	// 2. Подключение к PostgreSQL
 	// ===========================================
-	pgConfig, err := pgxpool.ParseConfig("postgres://user:pass@localhost:5432/authdb?sslmode=disable")
+	pgConfig, err := pgxpool.ParseConfig("postgres://user:pass@localhost:5434/authdb?sslmode=disable")
 	if err != nil {
 		logger.Fatal("failed to parse postgres config", zap.Error(err))
 	}
@@ -136,9 +130,6 @@ func main() {
 	// ===========================================
 	// 4. Инициализация JWT
 	// ===========================================
-	// ВНИМАНИЕ: создайте папку keys и сгенерируйте ключи:
-	// mkdir -p keys && cd keys && openssl genrsa -out private.pem 2048 && openssl rsa -in private.pem -pubout -out public.pem
-
 	jwtConfig := jwt.TokenGeneratorConfig{
 		PrivateKeyPath:  "./keys/private.pem",
 		PublicKeyPath:   "./keys/public.pem",
@@ -170,58 +161,37 @@ func main() {
 	logger.Info("repositories initialized")
 
 	// ===========================================
-	// 7. Создание кэша и черного списка
+	// 7. Создание Event Bus
 	// ===========================================
-	sessionCache, err := redis.NewSessionCache(redis.SessionCacheConfig{
-		RedisAddr:  "localhost:6379",
-		DefaultTTL: 24 * time.Hour,
-	})
-	if err != nil {
-		logger.Fatal("failed to create session cache", zap.Error(err))
-	}
-	_ = sessionCache
-
-	tokenBlacklist, err := redis.NewTokenBlacklist(redis.TokenBlacklistConfig{
-		RedisAddr: "localhost:6379",
-	})
-	if err != nil {
-		logger.Fatal("failed to create token blacklist", zap.Error(err))
-	}
-	_ = tokenBlacklist
-	logger.Info("cache and blacklist initialized")
-
-	// ===========================================
-	// 8. Создание Event Bus
-	// ===========================================
-	eventBus := &InMemoryEventBus{}
+	eventBus := shared.NewInMemoryEventBus()
 	logger.Info("event bus initialized")
 
 	// ===========================================
-	// 9. Создание Session Config
+	// 8. Создание Session Config
 	// ===========================================
 	sessionConfig := &SessionConfigImpl{}
 
 	// ===========================================
-	// 10. Инициализация Use Cases (User)
+	// 9. Инициализация Use Cases (User)
 	// ===========================================
-	registerUC := user.NewRegisterUserUseCase(userRepo, passwordHasher, eventBus)
-	loginUC := user.NewLoginUserUseCase(userRepo, sessionRepo, tokenGenerator, eventBus)
-	refreshTokenUC := user.NewRefreshTokenUseCase(tokenGenerator, tokenParser, sessionRepo)
-	changePasswordUC := user.NewChangePasswordUseCase(userRepo, passwordHasher, eventBus)
+	registerUC := app.NewRegisterUserUseCase(userRepo, passwordHasher, eventBus)
+	loginUC := app.NewLoginUserUseCase(userRepo, sessionRepo, tokenGenerator, passwordHasher, eventBus, logger)
+	refreshTokenUC := app.NewRefreshTokenUseCase(tokenGenerator, tokenParser, sessionRepo)
+	changePasswordUC := app.NewChangePasswordUseCase(userRepo, passwordHasher, eventBus)
 
 	mockTokenRepo := &mockResetTokenRepo{}
-	resetPasswordUC := user.NewResetPasswordUseCase(userRepo, mockTokenRepo, passwordHasher, eventBus)
-	forgotPasswordUC := user.NewRequestPasswordResetUseCase(userRepo, mockTokenRepo, eventBus)
-	verifyEmailUC := user.NewVerifyEmailUseCase(userRepo, eventBus)
-	logoutUC := user.NewLogoutUseCase(sessionRepo, eventBus)
-	getUserUC := user.NewGetUserUseCase(userRepo)
-	updateUserUC := user.NewUpdateUserUseCase(userRepo, eventBus)
-	getUsersUC := user.NewGetUsersUseCase(userRepo)
+	resetPasswordUC := app.NewResetPasswordUseCase(userRepo, mockTokenRepo, passwordHasher, eventBus)
+	forgotPasswordUC := app.NewRequestPasswordResetUseCase(userRepo, mockTokenRepo, eventBus)
+	verifyEmailUC := app.NewVerifyEmailUseCase(userRepo, eventBus)
+	logoutUC := app.NewLogoutUseCase(sessionRepo, eventBus, logger)
+	getUserUC := app.NewGetUserUseCase(userRepo)
+	updateUserUC := app.NewUpdateUserUseCase(userRepo, eventBus)
+	getUsersUC := app.NewGetUsersUseCase(userRepo)
 
 	logger.Info("user use cases initialized")
 
 	// ===========================================
-	// 11. Инициализация Use Cases (Session)
+	// 10. Инициализация Use Cases (Session)
 	// ===========================================
 	createSessionUC := session.NewCreateSessionUseCase(sessionRepo, userRepo, sessionConfig, eventBus)
 	revokeSessionUC := session.NewRevokeSessionUseCase(sessionRepo, userRepo, eventBus)
@@ -235,7 +205,7 @@ func main() {
 	logger.Info("session use cases initialized")
 
 	// ===========================================
-	// 12. Создание Handlers
+	// 11. Создание Handlers
 	// ===========================================
 	authHandler := handlers.NewAuthHandler(
 		registerUC,
@@ -259,6 +229,7 @@ func main() {
 		getSessionDetailsUC,
 		revokeSessionUC,
 		extendSessionUC,
+		logger,
 	)
 
 	healthHandler := handlers.NewHealthHandler("1.0.0")
@@ -266,7 +237,7 @@ func main() {
 	logger.Info("handlers initialized")
 
 	// ===========================================
-	// 13. Создание Middleware
+	// 12. Создание Middleware
 	// ===========================================
 	authMiddleware := middleware.NewAuthMiddleware(middleware.AuthMiddlewareConfig{
 		TokenParser: tokenParser,
@@ -299,7 +270,7 @@ func main() {
 	logger.Info("middleware initialized")
 
 	// ===========================================
-	// 14. Создание и запуск роутера
+	// 13. Создание и запуск роутера
 	// ===========================================
 	router := api.NewRouter(api.RouterConfig{
 		AuthMiddleware:     authMiddleware,
