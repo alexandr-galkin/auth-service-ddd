@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"auth-service/internal/domain/session"
+
+	"go.uber.org/zap"
 )
 
 // CleanupExpiredSessionsUseCase - сценарий очистки истекших сессий
@@ -13,12 +15,14 @@ type CleanupExpiredSessionsUseCase struct {
 	sessionRepo session.Repository
 	eventBus    EventBus
 	batchSize   int
+	logger      *zap.Logger
 }
 
 func NewCleanupExpiredSessionsUseCase(
 	sessionRepo session.Repository,
 	eventBus EventBus,
 	batchSize int,
+	logger *zap.Logger,
 ) *CleanupExpiredSessionsUseCase {
 	if batchSize <= 0 {
 		batchSize = 100
@@ -27,6 +31,7 @@ func NewCleanupExpiredSessionsUseCase(
 		sessionRepo: sessionRepo,
 		eventBus:    eventBus,
 		batchSize:   batchSize,
+		logger:      logger,
 	}
 }
 
@@ -63,7 +68,10 @@ func (uc *CleanupExpiredSessionsUseCase) Execute(ctx context.Context) (*CleanupE
 		// Публикуем событие об истечении
 		for _, event := range sess.Events() {
 			if err := uc.eventBus.Publish(ctx, event); err != nil {
-				fmt.Printf("failed to publish event for session %d: %v\n", sess.ID(), err)
+				uc.logger.Error("failed to publish event",
+					zap.String("event", event.EventName()),
+					zap.Error(err),
+				)
 			}
 		}
 		sess.ClearEvents()

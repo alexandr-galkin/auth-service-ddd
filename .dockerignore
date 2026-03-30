@@ -1,0 +1,10 @@
+.git
+.gitignore
+README.md
+.DS_Store
+*.log
+*.test
+*.out
+/vendor/
+/tmp/
+/keys/

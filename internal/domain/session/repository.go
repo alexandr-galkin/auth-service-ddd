@@ -39,4 +39,7 @@ type Repository interface {
 
 	// CountActive считает количество активных сессий
 	CountActive(ctx context.Context) (int64, error)
+
+	// CountAll считает все сессии
+	CountAll(ctx context.Context) (int64, error)
 }

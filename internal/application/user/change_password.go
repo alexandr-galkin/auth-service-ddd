@@ -1,6 +1,7 @@
 package user
 
 import (
+	"auth-service/internal/infrastructure/metrics"
 	"auth-service/internal/shared"
 	"context"
 	"fmt"
@@ -13,17 +14,20 @@ type ChangePasswordUseCase struct {
 	userRepo       user.Repository
 	passwordHasher user.PasswordHasher
 	eventBus       shared.EventBus
+	metrics        *metrics.Metrics
 }
 
 func NewChangePasswordUseCase(
 	userRepo user.Repository,
 	passwordHasher user.PasswordHasher,
 	eventBus shared.EventBus,
+	metrics *metrics.Metrics,
 ) *ChangePasswordUseCase {
 	return &ChangePasswordUseCase{
 		userRepo:       userRepo,
 		passwordHasher: passwordHasher,
 		eventBus:       eventBus,
+		metrics:        metrics,
 	}
 }
 

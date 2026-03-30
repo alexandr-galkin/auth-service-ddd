@@ -1,6 +1,7 @@
 package user
 
 import (
+	"auth-service/internal/infrastructure/metrics"
 	"context"
 	"fmt"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"auth-service/internal/domain/session"
 	"auth-service/internal/domain/user"
 	"auth-service/internal/shared"
+
 	"go.uber.org/zap"
 )
 
@@ -24,7 +26,8 @@ type LoginUserUseCase struct {
 	tokenGenerator TokenGenerator
 	passwordHasher user.PasswordHasher
 	eventBus       shared.EventBus
-	logger         *zap.Logger // добавили логгер
+	logger         *zap.Logger
+	metrics        *metrics.Metrics
 }
 
 func NewLoginUserUseCase(
@@ -34,6 +37,7 @@ func NewLoginUserUseCase(
 	passwordHasher user.PasswordHasher,
 	eventBus shared.EventBus,
 	logger *zap.Logger,
+	metrics *metrics.Metrics,
 ) *LoginUserUseCase {
 	return &LoginUserUseCase{
 		userRepo:       userRepo,
@@ -42,6 +46,7 @@ func NewLoginUserUseCase(
 		passwordHasher: passwordHasher,
 		eventBus:       eventBus,
 		logger:         logger,
+		metrics:        metrics,
 	}
 }
 
@@ -70,29 +75,30 @@ type LoginUserResult struct {
 }
 
 func (uc *LoginUserUseCase) Execute(ctx context.Context, cmd LoginUserCommand) (*LoginUserResult, error) {
+	start := time.Now()
+
+	// Отслеживаем метрику успешности логина
+	var loginStatus string
+	defer func() {
+		uc.metrics.LoginTotal.WithLabelValues(loginStatus).Inc()
+	}()
+
 	uc.logger.Info("login attempt", zap.String("email", cmd.Email))
 
 	// 1. Находим пользователя по email
 	u, err := uc.userRepo.FindByEmail(ctx, cmd.Email)
 	if err != nil {
-		uc.logger.Error("failed to find user by email", zap.Error(err), zap.String("email", cmd.Email))
+		loginStatus = "failure"
 		if err == user.ErrUserNotFound {
 			return nil, user.ErrInvalidCredentials
 		}
 		return nil, fmt.Errorf("finding user: %w", err)
 	}
 
-	uc.logger.Info("user found", zap.Uint64("user_id", u.ID()), zap.String("status", u.Status()))
-
-	// 2. Проверяем пароль
 	if !u.VerifyPassword(cmd.Password, uc.passwordHasher) {
-		uc.logger.Warn("invalid password", zap.Uint64("user_id", u.ID()))
+		loginStatus = "failure"
 		return nil, user.ErrInvalidCredentials
 	}
-
-	uc.logger.Info("password verified", zap.Uint64("user_id", u.ID()))
-
-	// 3. Создаем сессию
 	newSession, err := session.NewSession(
 		u.ID(),
 		cmd.UserAgent,
@@ -100,55 +106,44 @@ func (uc *LoginUserUseCase) Execute(ctx context.Context, cmd LoginUserCommand) (
 		24*time.Hour,
 	)
 	if err != nil {
-		uc.logger.Error("failed to create session", zap.Error(err), zap.Uint64("user_id", u.ID()))
+		loginStatus = "failure"
 		return nil, fmt.Errorf("creating session: %w", err)
 	}
 
-	uc.logger.Info("session created", zap.Uint64("user_id", u.ID()))
-
-	// 4. Сохраняем сессию
 	sessionID, err := uc.sessionRepo.Save(ctx, newSession)
 	if err != nil {
-		uc.logger.Error("failed to save session", zap.Error(err), zap.Uint64("user_id", u.ID()))
+		loginStatus = "failure"
 		return nil, fmt.Errorf("saving session: %w", err)
 	}
 
-	uc.logger.Info("session saved", zap.Uint64("session_id", sessionID))
-
-	// 5. Генерируем токены
+	// Генерируем токены
 	accessToken, err := uc.tokenGenerator.GenerateAccessToken(u.ID(), u.Role(), u.Name(), sessionID)
 	if err != nil {
-		uc.logger.Error("failed to generate access token", zap.Error(err), zap.Uint64("user_id", u.ID()))
+		loginStatus = "failure"
 		return nil, fmt.Errorf("generating access token: %w", err)
 	}
+	uc.metrics.TokenIssuedTotal.WithLabelValues("access").Inc()
 
 	refreshToken, err := uc.tokenGenerator.GenerateRefreshToken(u.ID(), sessionID)
 	if err != nil {
-		uc.logger.Error("failed to generate refresh token", zap.Error(err), zap.Uint64("user_id", u.ID()))
+		loginStatus = "failure"
 		return nil, fmt.Errorf("generating refresh token: %w", err)
 	}
+	uc.metrics.TokenIssuedTotal.WithLabelValues("refresh").Inc()
 
-	uc.logger.Info("tokens generated", zap.Uint64("user_id", u.ID()))
-
-	// 6. Обновляем время входа
+	// Обновляем время входа
 	u.RecordLogin()
-	if err := uc.userRepo.Update(ctx, u); err != nil {
-		uc.logger.Warn("failed to update user last login", zap.Error(err), zap.Uint64("user_id", u.ID()))
-		// Не блокируем успешный вход
-	}
+	uc.userRepo.Update(ctx, u)
 
-	// 7. Публикуем события
-	for _, event := range u.Events() {
-		uc.eventBus.Publish(ctx, event)
-	}
-	u.ClearEvents()
+	loginStatus = "success"
 
-	for _, event := range newSession.Events() {
-		uc.eventBus.Publish(ctx, event)
-	}
-	newSession.ClearEvents()
+	uc.logger.Info("login successful",
+		zap.Uint64("user_id", u.ID()),
+		zap.Duration("duration", time.Since(start)))
 
-	uc.logger.Info("login successful", zap.Uint64("user_id", u.ID()))
+	uc.metrics.LoginTotal.WithLabelValues("success").Inc()
+	uc.metrics.SessionsActive.Inc()
+	uc.metrics.SessionsTotal.Inc()
 
 	return &LoginUserResult{
 		UserID:       u.ID(),

@@ -1,6 +1,7 @@
 package user
 
 import (
+	"auth-service/internal/infrastructure/metrics"
 	"auth-service/internal/shared"
 	"context"
 	"fmt"
@@ -14,17 +15,20 @@ type RegisterUserUseCase struct {
 	userRepo       user.Repository
 	passwordHasher user.PasswordHasher
 	eventBus       shared.EventBus
+	metrics        *metrics.Metrics
 }
 
 func NewRegisterUserUseCase(
 	userRepo user.Repository,
 	passwordHasher user.PasswordHasher,
 	eventBus shared.EventBus,
+	metrics *metrics.Metrics,
 ) *RegisterUserUseCase {
 	return &RegisterUserUseCase{
 		userRepo:       userRepo,
 		passwordHasher: passwordHasher,
 		eventBus:       eventBus,
+		metrics:        metrics,
 	}
 }
 
@@ -69,6 +73,12 @@ func (uc *RegisterUserUseCase) Execute(ctx context.Context, cmd RegisterUserComm
 		uc.eventBus.Publish(ctx, event)
 	}
 	u.ClearEvents()
+
+	total, _ := uc.userRepo.Count(ctx)
+	uc.metrics.UsersTotal.Set(float64(total))
+
+	pending, _ := uc.userRepo.CountByStatus(ctx, "pending")
+	uc.metrics.UsersPending.Set(float64(pending))
 
 	return &RegisterUserResult{
 		UserID:    userID, // ← используем реальный ID из БД

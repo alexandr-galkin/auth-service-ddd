@@ -1,7 +1,10 @@
 package api
 
 import (
+	"auth-service/internal/infrastructure/metrics"
+
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"auth-service/internal/infrastructure/api/handlers"
 	"auth-service/internal/infrastructure/auth/middleware"
@@ -14,6 +17,7 @@ type RouterConfig struct {
 	CORSMiddleware     *middleware.CORSMiddleware
 	LoggerMiddleware   *middleware.LoggerMiddleware
 	RecoveryMiddleware *middleware.RecoveryMiddleware
+	MetricsMiddleware  *metrics.MetricsMiddleware
 
 	AuthHandler    *handlers.AuthHandler
 	UserHandler    *handlers.UserHandler
@@ -37,6 +41,12 @@ func NewRouter(config RouterConfig) *gin.Engine {
 	if config.CORSMiddleware != nil {
 		r.Use(config.CORSMiddleware.Handle())
 	}
+
+	if config.MetricsMiddleware != nil {
+		r.Use(config.MetricsMiddleware.Handle())
+	}
+
+	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
 
 	// Группа API
 	api := r.Group("/api/v1")

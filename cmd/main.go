@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9" // ← это правильный импорт
+	"github.com/joho/godotenv"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"auth-service/internal/application/session"
@@ -17,74 +21,67 @@ import (
 	"auth-service/internal/infrastructure/auth/jwt"
 	"auth-service/internal/infrastructure/auth/middleware"
 	"auth-service/internal/infrastructure/auth/password"
+	"auth-service/internal/infrastructure/metrics"
 	"auth-service/internal/infrastructure/persistence/postgres"
 	rd "auth-service/internal/infrastructure/persistence/redis"
 	"auth-service/internal/shared"
 )
 
-// PasswordResetTokenRepository - интерфейс для токенов сброса
-type PasswordResetTokenRepository interface {
-	Save(ctx context.Context, token *app.PasswordResetToken) error
-	FindByToken(ctx context.Context, token string) (*app.PasswordResetToken, error)
-	Delete(ctx context.Context, tokenID uint64) error
-	DeleteByUserID(ctx context.Context, userID uint64) error
-	Update(ctx context.Context, token *app.PasswordResetToken) error
+// loadEnv загружает переменные окружения
+func loadEnv() {
+	if err := godotenv.Load(".env"); err != nil {
+		log.Println("Warning: .env file not found, using environment variables")
+	}
 }
 
-// mockResetTokenRepo - временная реализация
-type mockResetTokenRepo struct{}
-
-func (m *mockResetTokenRepo) Save(ctx context.Context, token *app.PasswordResetToken) error {
-	return nil
+// getEnv получает переменную окружения
+func getEnv(key, defaultValue string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return defaultValue
 }
 
-func (m *mockResetTokenRepo) FindByToken(ctx context.Context, token string) (*app.PasswordResetToken, error) {
-	return &app.PasswordResetToken{
-		ID:        1,
-		UserID:    1,
-		Token:     token,
-		ExpiresAt: time.Now().Add(24 * time.Hour),
-		Used:      false,
-		CreatedAt: time.Now(),
-	}, nil
+// getEnvDuration получает duration переменную окружения
+func getEnvDuration(key, defaultValue string) time.Duration {
+	value := getEnv(key, defaultValue)
+	duration, err := time.ParseDuration(value)
+	if err != nil {
+		return time.Duration(0)
+	}
+	return duration
 }
 
-func (m *mockResetTokenRepo) Delete(ctx context.Context, tokenID uint64) error {
-	return nil
+// getEnvInt получает int переменную окружения
+func getEnvInt(key string, defaultValue int) int {
+	value := getEnv(key, "")
+	if value == "" {
+		return defaultValue
+	}
+	intVal, err := strconv.Atoi(value)
+	if err != nil {
+		return defaultValue
+	}
+	return intVal
 }
 
-func (m *mockResetTokenRepo) DeleteByUserID(ctx context.Context, userID uint64) error {
-	return nil
-}
-
-func (m *mockResetTokenRepo) Update(ctx context.Context, token *app.PasswordResetToken) error {
-	return nil
-}
-
-// SessionConfigImpl - реализация конфигурации сессий
-type SessionConfigImpl struct{}
-
-func (c *SessionConfigImpl) DefaultDuration() time.Duration {
-	return 24 * time.Hour
-}
-
-func (c *SessionConfigImpl) MaxDuration() time.Duration {
-	return 7 * 24 * time.Hour
-}
-
-func (c *SessionConfigImpl) MaxSessionsPerUser() int {
-	return 5
-}
-
-func (c *SessionConfigImpl) IdleTimeout() time.Duration {
-	return 30 * time.Minute
-}
-
-func (c *SessionConfigImpl) ExtendOnActivity() bool {
-	return true
+// getEnvBool получает bool переменную окружения
+func getEnvBool(key string, defaultValue bool) bool {
+	value := getEnv(key, "")
+	if value == "" {
+		return defaultValue
+	}
+	boolVal, err := strconv.ParseBool(value)
+	if err != nil {
+		return defaultValue
+	}
+	return boolVal
 }
 
 func main() {
+	// Загружаем .env файл
+	loadEnv()
+
 	// ===========================================
 	// 1. Инициализация логгера
 	// ===========================================
@@ -95,48 +92,102 @@ func main() {
 	defer logger.Sync()
 
 	// ===========================================
-	// 2. Подключение к PostgreSQL
+	// 2. Получение конфигурации из переменных окружения
 	// ===========================================
-	pgConfig, err := pgxpool.ParseConfig("postgres://user:pass@localhost:5434/authdb?sslmode=disable")
+
+	// PostgreSQL
+	dbHost := getEnv("POSTGRES_HOST", "db")
+	dbPort := getEnv("POSTGRES_PORT", "5432")
+	dbUser := getEnv("POSTGRES_USER", "user")
+	dbPassword := getEnv("POSTGRES_PASSWORD", "pass")
+	dbName := getEnv("POSTGRES_DB", "authdb")
+	dbSSLMode := getEnv("POSTGRES_SSLMODE", "disable")
+
+	connString := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
+		dbUser, dbPassword, dbHost, dbPort, dbName, dbSSLMode)
+
+	// Redis
+	redisAddr := getEnv("REDIS_HOST", "redis") + ":" + getEnv("REDIS_PORT", "6379")
+	redisPassword := getEnv("REDIS_PASSWORD", "")
+	redisDB := getEnvInt("REDIS_DB", 0)
+
+	// JWT
+	privateKeyPath := getEnv("JWT_PRIVATE_KEY_PATH", "./keys/private.pem")
+	publicKeyPath := getEnv("JWT_PUBLIC_KEY_PATH", "./keys/public.pem")
+	jwtIssuer := getEnv("JWT_ISSUER", "auth-service")
+	jwtAudience := getEnv("JWT_AUDIENCE", "api")
+	accessTokenTTL := getEnvDuration("JWT_ACCESS_TOKEN_TTL", "15m")
+	refreshTokenTTL := getEnvDuration("JWT_REFRESH_TOKEN_TTL", "168h")
+
+	// Password
+	bcryptCost := getEnvInt("PASSWORD_BCRYPT_COST", 12)
+
+	// Rate Limiting
+	rateLimitRPS := getEnvInt("RATE_LIMIT_RPS", 100)
+	rateLimitBurst := getEnvInt("RATE_LIMIT_BURST", 20)
+
+	// CORS
+	corsAllowedOrigins := []string{getEnv("CORS_ALLOWED_ORIGINS", "*")}
+	corsAllowCredentials := getEnvBool("CORS_ALLOW_CREDENTIALS", true)
+
+	// Server
+	serverPort := getEnv("SERVER_PORT", "8080")
+	serverHost := getEnv("SERVER_HOST", "0.0.0.0")
+
+	logger.Info("configuration loaded",
+		zap.String("db_host", dbHost),
+		zap.String("db_port", dbPort),
+		zap.String("redis_addr", redisAddr),
+		zap.String("server_addr", serverHost+":"+serverPort),
+	)
+
+	// ===========================================
+	// 3. Подключение к PostgreSQL
+	// ===========================================
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	pgConfig, err := pgxpool.ParseConfig(connString)
 	if err != nil {
 		logger.Fatal("failed to parse postgres config", zap.Error(err))
 	}
 
-	pgPool, err := pgxpool.NewWithConfig(context.Background(), pgConfig)
+	pgPool, err := pgxpool.NewWithConfig(ctx, pgConfig)
 	if err != nil {
 		logger.Fatal("failed to connect to postgres", zap.Error(err))
 	}
 	defer pgPool.Close()
 
-	if err := pgPool.Ping(context.Background()); err != nil {
+	if err := pgPool.Ping(ctx); err != nil {
 		logger.Fatal("failed to ping postgres", zap.Error(err))
 	}
 	logger.Info("connected to postgres")
 
 	// ===========================================
-	// 3. Подключение к Redis
+	// 4. Подключение к Redis
 	// ===========================================
 	redisClient := redis.NewClient(&redis.Options{
-		Addr:     "localhost:6379",
-		Password: "",
-		DB:       0,
+		Addr:     redisAddr,
+		Password: redisPassword,
+		DB:       redisDB,
 	})
 
-	if err := redisClient.Ping(context.Background()).Err(); err != nil {
-		logger.Fatal("failed to connect to redis", zap.Error(err))
+	if err := redisClient.Ping(ctx).Err(); err != nil {
+		logger.Warn("failed to connect to redis", zap.Error(err))
+	} else {
+		logger.Info("connected to redis")
 	}
-	logger.Info("connected to redis")
 
 	// ===========================================
-	// 4. Инициализация JWT
+	// 5. Инициализация JWT
 	// ===========================================
 	jwtConfig := jwt.TokenGeneratorConfig{
-		PrivateKeyPath:  "./keys/private.pem",
-		PublicKeyPath:   "./keys/public.pem",
-		Issuer:          "auth-service",
-		Audience:        "api",
-		AccessTokenTTL:  15 * time.Minute,
-		RefreshTokenTTL: 7 * 24 * time.Hour,
+		PrivateKeyPath:  privateKeyPath,
+		PublicKeyPath:   publicKeyPath,
+		Issuer:          jwtIssuer,
+		Audience:        jwtAudience,
+		AccessTokenTTL:  accessTokenTTL,
+		RefreshTokenTTL: refreshTokenTTL,
 	}
 
 	tokenGenerator, err := jwt.NewTokenGenerator(jwtConfig)
@@ -148,49 +199,72 @@ func main() {
 	logger.Info("jwt generator initialized")
 
 	// ===========================================
-	// 5. Инициализация хешера паролей
+	// 6. Инициализация хешера паролей
 	// ===========================================
-	passwordHasher := password.NewBcryptHasher(12)
+	passwordHasher := password.NewBcryptHasher(bcryptCost)
 	logger.Info("password hasher initialized")
 
 	// ===========================================
-	// 6. Создание репозиториев
+	// 7. Создание репозиториев
 	// ===========================================
 	userRepo := postgres.NewUserRepository(pgPool)
 	sessionRepo := postgres.NewSessionRepository(pgPool)
 	logger.Info("repositories initialized")
 
 	// ===========================================
-	// 7. Создание Event Bus
+	// 8. Создание token blacklist
+	// ===========================================
+	tokenBlacklist, err := rd.NewTokenBlacklist(rd.TokenBlacklistConfig{
+		RedisAddr: redisAddr,
+	})
+	if err != nil {
+		logger.Warn("failed to create token blacklist", zap.Error(err))
+	}
+
+	// ===========================================
+	// 9. Создание Event Bus
 	// ===========================================
 	eventBus := shared.NewInMemoryEventBus()
 	logger.Info("event bus initialized")
 
 	// ===========================================
-	// 8. Создание Session Config
+	// 10. Создание Session Config
 	// ===========================================
-	sessionConfig := &SessionConfigImpl{}
-
-	tokenBlacklist, err := rd.NewTokenBlacklist(rd.TokenBlacklistConfig{
-		RedisAddr: "localhost:6379",
-	})
-	if err != nil {
-		logger.Fatal("failed to create token blacklist", zap.Error(err))
+	sessionConfig := &SessionConfigImpl{
+		defaultDuration:    getEnvDuration("SESSION_DEFAULT_TTL", "24h"),
+		maxDuration:        getEnvDuration("SESSION_MAX_TTL", "168h"),
+		maxSessionsPerUser: getEnvInt("SESSION_MAX_SESSIONS_PER_USER", 5),
+		idleTimeout:        getEnvDuration("SESSION_IDLE_TIMEOUT", "30m"),
+		extendOnActivity:   getEnvBool("SESSION_EXTEND_ON_ACTIVITY", true),
 	}
 
 	// ===========================================
-	// 9. Инициализация Use Cases (User)
+	// 11. Инициализация метрик
 	// ===========================================
-	registerUC := app.NewRegisterUserUseCase(userRepo, passwordHasher, eventBus)
-	loginUC := app.NewLoginUserUseCase(userRepo, sessionRepo, tokenGenerator, passwordHasher, eventBus, logger)
+	appMetrics := metrics.NewMetrics()
+	logger.Info("metrics initialized")
+
+	// ===========================================
+	// 12. Запуск фонового обновления метрик
+	// ===========================================
+	metricsUpdater := metrics.NewMetricsUpdater(appMetrics, userRepo, sessionRepo, logger)
+	metricsCtx, metricsCancel := context.WithCancel(context.Background())
+	defer metricsCancel()
+	metricsUpdater.Start(metricsCtx)
+
+	// ===========================================
+	// 13. Инициализация Use Cases (User)
+	// ===========================================
+	registerUC := app.NewRegisterUserUseCase(userRepo, passwordHasher, eventBus, appMetrics)
+	loginUC := app.NewLoginUserUseCase(userRepo, sessionRepo, tokenGenerator, passwordHasher, eventBus, logger, appMetrics)
 	refreshTokenUC := app.NewRefreshTokenUseCase(tokenGenerator, tokenParser, sessionRepo)
-	changePasswordUC := app.NewChangePasswordUseCase(userRepo, passwordHasher, eventBus)
+	changePasswordUC := app.NewChangePasswordUseCase(userRepo, passwordHasher, eventBus, appMetrics)
 
 	mockTokenRepo := &mockResetTokenRepo{}
 	resetPasswordUC := app.NewResetPasswordUseCase(userRepo, mockTokenRepo, passwordHasher, eventBus)
 	forgotPasswordUC := app.NewRequestPasswordResetUseCase(userRepo, mockTokenRepo, eventBus)
 	verifyEmailUC := app.NewVerifyEmailUseCase(userRepo, eventBus)
-	logoutUC := app.NewLogoutUseCase(sessionRepo, tokenBlacklist, eventBus, logger)
+	logoutUC := app.NewLogoutUseCase(sessionRepo, tokenBlacklist, eventBus, logger, appMetrics)
 	getUserUC := app.NewGetUserUseCase(userRepo)
 	updateUserUC := app.NewUpdateUserUseCase(userRepo, eventBus)
 	getUsersUC := app.NewGetUsersUseCase(userRepo)
@@ -198,7 +272,7 @@ func main() {
 	logger.Info("user use cases initialized")
 
 	// ===========================================
-	// 10. Инициализация Use Cases (Session)
+	// 14. Инициализация Use Cases (Session)
 	// ===========================================
 	createSessionUC := session.NewCreateSessionUseCase(sessionRepo, userRepo, sessionConfig, eventBus)
 	revokeSessionUC := session.NewRevokeSessionUseCase(sessionRepo, userRepo, eventBus)
@@ -212,7 +286,7 @@ func main() {
 	logger.Info("session use cases initialized")
 
 	// ===========================================
-	// 11. Создание Handlers
+	// 15. Создание Handlers
 	// ===========================================
 	authHandler := handlers.NewAuthHandler(
 		registerUC,
@@ -244,7 +318,7 @@ func main() {
 	logger.Info("handlers initialized")
 
 	// ===========================================
-	// 12. Создание Middleware
+	// 16. Создание Middleware
 	// ===========================================
 	authMiddleware := middleware.NewAuthMiddleware(middleware.AuthMiddlewareConfig{
 		TokenParser:    tokenParser,
@@ -253,6 +327,7 @@ func main() {
 			"/api/v1/health",
 			"/api/v1/ready",
 			"/api/v1/live",
+			"/metrics",
 			"/api/v1/auth/register",
 			"/api/v1/auth/login",
 			"/api/v1/auth/refresh",
@@ -262,23 +337,24 @@ func main() {
 		},
 	})
 
-	rateLimiter := middleware.NewRateLimiterMiddleware(100, 20)
+	rateLimiter := middleware.NewRateLimiterMiddleware(float64(rateLimitRPS), rateLimitBurst)
 
 	corsMiddleware := middleware.NewCORSMiddleware(middleware.CORSMiddlewareConfig{
-		AllowedOrigins:   []string{"*"},
+		AllowedOrigins:   corsAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Origin", "Content-Type", "Accept", "Authorization"},
-		AllowCredentials: true,
+		AllowCredentials: corsAllowCredentials,
 		MaxAge:           86400,
 	})
 
 	loggerMiddleware := middleware.NewLoggerMiddleware(logger)
 	recoveryMiddleware := middleware.NewRecoveryMiddleware(logger)
+	metricsMiddleware := metrics.NewMetricsMiddleware(appMetrics)
 
 	logger.Info("middleware initialized")
 
 	// ===========================================
-	// 13. Создание и запуск роутера
+	// 17. Создание и запуск роутера
 	// ===========================================
 	router := api.NewRouter(api.RouterConfig{
 		AuthMiddleware:     authMiddleware,
@@ -286,14 +362,75 @@ func main() {
 		CORSMiddleware:     corsMiddleware,
 		LoggerMiddleware:   loggerMiddleware,
 		RecoveryMiddleware: recoveryMiddleware,
+		MetricsMiddleware:  metricsMiddleware,
 		AuthHandler:        authHandler,
 		UserHandler:        userHandler,
 		SessionHandler:     sessionHandler,
 		HealthHandler:      healthHandler,
 	})
 
-	logger.Info("server starting on :8080")
-	if err := router.Run(":8080"); err != nil {
+	serverAddr := serverHost + ":" + serverPort
+	logger.Info("server starting", zap.String("addr", serverAddr))
+	if err := router.Run(serverAddr); err != nil {
 		logger.Fatal("failed to start server", zap.Error(err))
 	}
+}
+
+// SessionConfigImpl - реализация конфигурации сессий
+type SessionConfigImpl struct {
+	defaultDuration    time.Duration
+	maxDuration        time.Duration
+	maxSessionsPerUser int
+	idleTimeout        time.Duration
+	extendOnActivity   bool
+}
+
+func (c *SessionConfigImpl) DefaultDuration() time.Duration {
+	return c.defaultDuration
+}
+
+func (c *SessionConfigImpl) MaxDuration() time.Duration {
+	return c.maxDuration
+}
+
+func (c *SessionConfigImpl) MaxSessionsPerUser() int {
+	return c.maxSessionsPerUser
+}
+
+func (c *SessionConfigImpl) IdleTimeout() time.Duration {
+	return c.idleTimeout
+}
+
+func (c *SessionConfigImpl) ExtendOnActivity() bool {
+	return c.extendOnActivity
+}
+
+// mockResetTokenRepo - временная реализация
+type mockResetTokenRepo struct{}
+
+func (m *mockResetTokenRepo) Save(ctx context.Context, token *app.PasswordResetToken) error {
+	return nil
+}
+
+func (m *mockResetTokenRepo) FindByToken(ctx context.Context, token string) (*app.PasswordResetToken, error) {
+	return &app.PasswordResetToken{
+		ID:        1,
+		UserID:    1,
+		Token:     token,
+		ExpiresAt: time.Now().Add(24 * time.Hour),
+		Used:      false,
+		CreatedAt: time.Now(),
+	}, nil
+}
+
+func (m *mockResetTokenRepo) Delete(ctx context.Context, tokenID uint64) error {
+	return nil
+}
+
+func (m *mockResetTokenRepo) DeleteByUserID(ctx context.Context, userID uint64) error {
+	return nil
+}
+
+func (m *mockResetTokenRepo) Update(ctx context.Context, token *app.PasswordResetToken) error {
+	return nil
 }

@@ -173,10 +173,8 @@ func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*user.U
 
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			fmt.Printf("User not found: %s\n", email)
 			return nil, user.ErrUserNotFound
 		}
-		fmt.Printf("Error finding user: %v\n", err)
 		return nil, fmt.Errorf("finding user by email: %w", err)
 	}
 

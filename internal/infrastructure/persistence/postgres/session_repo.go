@@ -429,3 +429,16 @@ func (r *SessionRepository) modelToDomain(model SessionModel) (*session.Session,
 		closedReason,
 	)
 }
+
+// CountAll - возвращает общее количество сессий (включая закрытые)
+func (r *SessionRepository) CountAll(ctx context.Context) (int64, error) {
+	query := `SELECT COUNT(*) FROM sessions`
+
+	var count int64
+	err := r.db.QueryRow(ctx, query).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("counting all sessions: %w", err)
+	}
+
+	return count, nil
+}
