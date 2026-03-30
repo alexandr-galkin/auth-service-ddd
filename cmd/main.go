@@ -1,6 +1,7 @@
 package main
 
 import (
+	"auth-service/internal/infrastructure/events/kafka"
 	"context"
 	"fmt"
 	"log"
@@ -24,7 +25,6 @@ import (
 	"auth-service/internal/infrastructure/metrics"
 	"auth-service/internal/infrastructure/persistence/postgres"
 	rd "auth-service/internal/infrastructure/persistence/redis"
-	"auth-service/internal/shared"
 )
 
 // loadEnv загружает переменные окружения
@@ -106,6 +106,10 @@ func main() {
 	connString := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
 		dbUser, dbPassword, dbHost, dbPort, dbName, dbSSLMode)
 
+	// Kafka
+	kafkaBrokers := []string{getEnv("KAFKA_BROKERS", "kafka:9092")}
+	kafkaTopic := getEnv("KAFKA_TOPIC", "auth-events")
+
 	// Redis
 	redisAddr := getEnv("REDIS_HOST", "redis") + ":" + getEnv("REDIS_PORT", "6379")
 	redisPassword := getEnv("REDIS_PASSWORD", "")
@@ -136,9 +140,8 @@ func main() {
 
 	logger.Info("configuration loaded",
 		zap.String("db_host", dbHost),
-		zap.String("db_port", dbPort),
 		zap.String("redis_addr", redisAddr),
-		zap.String("server_addr", serverHost+":"+serverPort),
+		zap.Strings("kafka_brokers", kafkaBrokers),
 	)
 
 	// ===========================================
@@ -177,6 +180,19 @@ func main() {
 	} else {
 		logger.Info("connected to redis")
 	}
+
+	// ===========================================
+	// 5. Инициализация Kafka Event Bus
+	// ===========================================
+	eventBus, err := kafka.NewKafkaEventBus(kafka.KafkaEventBusConfig{
+		Brokers: kafkaBrokers,
+		Topic:   kafkaTopic,
+	}, logger)
+	if err != nil {
+		logger.Fatal("failed to create Kafka event bus", zap.Error(err))
+	}
+	defer eventBus.Close()
+	logger.Info("kafka event bus initialized", zap.String("topic", kafkaTopic))
 
 	// ===========================================
 	// 5. Инициализация JWT
@@ -220,12 +236,6 @@ func main() {
 	if err != nil {
 		logger.Warn("failed to create token blacklist", zap.Error(err))
 	}
-
-	// ===========================================
-	// 9. Создание Event Bus
-	// ===========================================
-	eventBus := shared.NewInMemoryEventBus()
-	logger.Info("event bus initialized")
 
 	// ===========================================
 	// 10. Создание Session Config
